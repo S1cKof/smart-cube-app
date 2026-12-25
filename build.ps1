@@ -5,8 +5,11 @@ $exe = (Get-Item "$root\dist\*\*.exe" | Select-Object -First 1).FullName
 $target = "$(Split-Path $exe)\resources\app"
 if (Get-Process ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue) { throw 'Close the app first' }
 if (Test-Path $target) { Remove-Item $target -Recurse -Force }
-$p = Start-Process $exe "`"$root\test\ui.cjs`"" -PassThru -Wait -NoNewWindow
-$code = $p.ExitCode
+$code = 0
+foreach ($test in 'ui', 'modes') {
+  $p = Start-Process $exe "`"$root\test\$test.cjs`"" -PassThru -Wait -NoNewWindow
+  if ($p.ExitCode -ne 0) { $code = $p.ExitCode }
+}
 Copy-Item "$root\app" $target -Recurse
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut("$root\Smart Cube.lnk")
 $s.TargetPath = $exe; $s.WorkingDirectory = Split-Path $exe; $s.IconLocation = "$target\icon.ico"; $s.Save()

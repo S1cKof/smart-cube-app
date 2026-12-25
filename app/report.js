@@ -126,9 +126,9 @@ export function newBadges(solve, others) {
 function badges(solves) {
   return el('div', { className: 'badges' }, ...badgeList(solves).map(([title, text, ok, color]) => el('div', { className: `badge${ok ? '' : ' locked'}` },
     svg('svg', { width: 34, height: 34, viewBox: '0 0 34 34', 'aria-hidden': 'true' },
-      svg('rect', { x: 1, y: 1, width: 32, height: 32, rx: 8, fill: ok ? color : 'none', stroke: ok ? color : '#5d8488', 'stroke-width': 2 }),
-      ok ? svg('path', { d: 'M10 17.5l5 5 9.5-11', fill: 'none', stroke: '#0b2529', 'stroke-width': 3.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
-        : svg('path', { d: 'M11 16v-3a6 6 0 0 1 12 0v3M10 16h14v9H10z', fill: 'none', stroke: '#5d8488', 'stroke-width': 2.2, 'stroke-linejoin': 'round' })),
+      svg('rect', { x: 1, y: 1, width: 32, height: 32, rx: 8, fill: ok ? color : 'none', stroke: ok ? color : 'var(--dim)', 'stroke-width': 2 }),
+      ok ? svg('path', { d: 'M10 17.5l5 5 9.5-11', fill: 'none', stroke: 'var(--ink)', 'stroke-width': 3.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
+        : svg('path', { d: 'M11 16v-3a6 6 0 0 1 12 0v3M10 16h14v9H10z', fill: 'none', stroke: 'var(--dim)', 'stroke-width': 2.2, 'stroke-linejoin': 'round' })),
     el('div', {}, el('b', { textContent: title }), el('small', { textContent: ok ? t('Earned') : text })))));
 }
 

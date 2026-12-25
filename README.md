@@ -4,8 +4,10 @@ A desktop timer and solve analyser for Bluetooth smart cubes, for Windows 10 and
 
 - Scramble that follows your turns and tells you how to undo a mistake
 - Live 3D cube and a timer that starts with the first turn and stops by itself
-- Breakdown of every solve: cross, F2L, last layer algorithms, thinking versus turning
-- Plain-language insights, statistics, records and achievements
+- Breakdown of every solve by stage, thinking versus turning. Methods: layer by layer, CFOP and Roux (experimental)
+- Plain-language insights, statistics, records, achievements and progress by day, week or month
+- Modes: series of five, competition with inspection and penalties, stage training, OLL and PLL trainers, a race against your own solves, solving without pauses
+- A picture of the result to share, export and import of solves
 - Mini window that stays on top of other windows
 - English and Russian interface
 - All solves stay on your computer. The network is only used to check for updates on GitHub
@@ -14,7 +16,7 @@ A desktop timer and solve analyser for Bluetooth smart cubes, for Windows 10 and
 
 - `app/`: the app itself (Electron 45), no build step
 - `app/ru.js`: Russian translation, the texts in the code are in English
-- `test/`: checks. `logic.mjs`, `insights.mjs` and `update.cjs` run in Node, `ui.cjs` runs in Electron with a fake cube
+- `test/`: checks. `logic.mjs`, `insights.mjs` and `update.cjs` run in Node, `ui.cjs` and `modes.cjs` run in Electron with a fake cube
 - `build.ps1`: run the checks and update the ready app in `dist`
 - `pack.py`: build the full archive to share
 

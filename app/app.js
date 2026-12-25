@@ -78,16 +78,19 @@ function render() {
 const PERIODS = { today: 'Today', yesterday: 'Yesterday', week: 'This week', 'last-week': 'Last week' };
 const opened = new Map(); // period -> open or not, if the person has touched it
 
+let justDone = null; // the solve that has just ended: its step on the podium flashes
 function renderStats() {
   const valid = data.solves.filter((s) => !s.dnf), times = data.solves.map(official);
   const top = [...valid].sort((a, b) => a.time - b.time).slice(0, 3);
   const longest = Math.max(...data.solves.map((s) => s.time));
   $('pad-ao5').textContent = fmt(averageOf(times, 5));
   $('pad-best').textContent = fmt(top[0]?.time);
+  const motes = { 1: [[22, 5, 0], [58, 6.5, -2.5], [80, 5.8, -4.2]], 2: [[34, 7, -1], [70, 8, -5]], 3: [[28, 7.5, -3], [66, 7, -6]] }; // place: [left %, seconds, delay]
+  const glow = (place) => el('span', { className: 'glow' }, ...motes[place].map(([x, time, delay]) => { const i = el('i'); i.style.cssText = `--x:${x}%;--t:${time}s;--d:${delay}s`; return i; }));
   $('podium').replaceChildren(...[2, 1, 3].map((place) => {
     const s = top[place - 1];
-    const b = el('button', { className: `p${place}${s ? '' : ' none'}`, disabled: !s, title: s ? t('{date}, open the breakdown', { date: new Date(s.date).toLocaleString(locale()) }) : '' },
-      medal(place, place === 1 ? 46 : 36), el('span', { className: 'block', textContent: s ? fmt(s.time) : '-' }));
+    const b = el('button', { className: `p${place}${s ? '' : ' none'}${s && s === justDone ? ' flash' : ''}`, disabled: !s, title: s ? t('{date}, open the breakdown', { date: new Date(s.date).toLocaleString(locale()) }) : '' },
+      ...(s ? [glow(place)] : []), medal(place, place === 1 ? 46 : 36), el('span', { className: 'block', textContent: s ? fmt(s.time) : '-' }));
     if (s) b.onclick = () => showDetails(s);
     return b;
   }));
@@ -256,6 +259,7 @@ function finish() {
   if (run.penalty) { solve.penalty = run.penalty; solve.time += run.penalty; }
   if (run.dnf) solve.dnf = true;
   data.solves.push(solve);
+  justDone = solve;
   if (isSeries(settings.mode)) addToSeries(official(solve));
   save();
   $('time').textContent = timeText(solve);
@@ -265,6 +269,7 @@ function finish() {
   sounds.play(v.record ? 'record' : rest > 2 && v.place <= 3 ? 'medal' : 'finish');
   if (v.earned.length) sounds.play('badge', { delay: v.record ? 1.6 : 0.9 });
   renderStats();
+  justDone = null;
   newRound();
 }
 
@@ -832,6 +837,7 @@ function showDevice({ id, name }) {
   else $('others').prepend(item);
   $('others-count').textContent = $('others').childElementCount || '';
 }
+window.host.onShown((on) => document.body.classList.toggle('asleep', !on));
 window.host.onDevices((list) => list.forEach(showDevice));
 
 $('reset').onclick = async () => {

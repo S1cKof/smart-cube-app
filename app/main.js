@@ -76,7 +76,7 @@ function startScan(autoId) {
 // ---------- mini window ----------
 // The same window, only small and on top of the others: the cube link lives in it and is not interrupted
 const FULL = { width: 940, height: 640 }, MINI = { width: 320, height: 380 };
-const BAR = { color: '#0b2529', symbolColor: '#f6f3e8' };
+const BAR = { color: '#0b1220', symbolColor: '#f6f3e8' };
 const miniFile = () => path.join(app.getPath('userData'), 'mini-window.json');
 let full = null; // { bounds, maximized } of the normal window while the small one is on
 
@@ -119,11 +119,13 @@ ipcMain.on('mini', (_e, on) => setMini(!!on));
 function createWindow() {
   win = new BrowserWindow({
     width: 1320, height: 860, minWidth: FULL.width, minHeight: FULL.height,
-    backgroundColor: '#0b2529', title: 'Smart Cube',
+    backgroundColor: BAR.color, title: 'Smart Cube',
     titleBarStyle: 'hidden', titleBarOverlay: { ...BAR, height: 55 },
     icon: path.join(__dirname, 'icon.ico'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false },
   });
+  // Decorations stop while nobody sees them. The page itself is never throttled, so it cannot tell
+  for (const [event, on] of [['minimize', false], ['hide', false], ['restore', true], ['show', true]]) win.on(event, () => win.webContents.send('shown', on));
   // The close button of the small window brings the normal one back instead of quitting
   win.on('close', (e) => { if (full) { e.preventDefault(); setMini(false); } });
   win.webContents.on('select-bluetooth-device', (event, devices, callback) => {

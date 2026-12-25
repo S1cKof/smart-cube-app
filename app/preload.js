@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('host', {
   pickedId: () => ipcRenderer.invoke('picked-id'),
   setMini: (on) => ipcRenderer.send('mini', on),
   onMini: (fn) => ipcRenderer.on('mini', (_e, on) => fn(on)),
+  onShown: (fn) => ipcRenderer.on('shown', (_e, on) => fn(on)),
   onUpdate: (fn) => ipcRenderer.on('update', (_e, info) => fn(info)),
   checkUpdate: () => ipcRenderer.invoke('check-update'),
   version: () => ipcRenderer.invoke('version'),
