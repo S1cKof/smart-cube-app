@@ -10,6 +10,7 @@ import { solveReport, statsPage, verdict, placeOf, miniBar, tpsPair } from './re
 import { analysisFile } from './export.js';
 import { MODES, Series, isSeries, isCase, seriesInfo, stageInfo, caseInfo, calmInfo, signedTime, trainingPage } from './modes.js';
 import { setup, pickCase } from './cases.js';
+import { achievementsPage, achievements, progress } from './achievements.js';
 import { shareButtons } from './share.js';
 import { byPeriod } from './periods.js';
 import { t, lang, setLang, locale, put, localize } from './i18n.js';
@@ -85,12 +86,12 @@ function renderStats() {
   const longest = Math.max(...data.solves.map((s) => s.time));
   $('pad-ao5').textContent = fmt(averageOf(times, 5));
   $('pad-best').textContent = fmt(top[0]?.time);
-  const motes = { 1: [[22, 5, 0], [58, 6.5, -2.5], [80, 5.8, -4.2]], 2: [[34, 7, -1], [70, 8, -5]], 3: [[28, 7.5, -3], [66, 7, -6]] }; // place: [left %, seconds, delay]
+  const motes = { 1: [[38, 5, 0], [54, 6.5, -2.5], [62, 5.8, -4.2]], 2: [[42, 7, -1], [58, 8, -5]], 3: [[40, 7.5, -3], [57, 7, -6]] }; // place: [left %, seconds, delay]
   const glow = (place) => el('span', { className: 'glow' }, ...motes[place].map(([x, time, delay]) => { const i = el('i'); i.style.cssText = `--x:${x}%;--t:${time}s;--d:${delay}s`; return i; }));
   $('podium').replaceChildren(...[2, 1, 3].map((place) => {
     const s = top[place - 1];
     const b = el('button', { className: `p${place}${s ? '' : ' none'}${s && s === justDone ? ' flash' : ''}`, disabled: !s, title: s ? t('{date}, open the breakdown', { date: new Date(s.date).toLocaleString(locale()) }) : '' },
-      ...(s ? [glow(place)] : []), medal(place, place === 1 ? 46 : 36), el('span', { className: 'block', textContent: s ? fmt(s.time) : '-' }));
+      ...(s ? [glow(place)] : []), medal(place, place === 1 ? 52 : 42), el('span', { className: 'block', textContent: s ? fmt(s.time) : '-' }));
     if (s) b.onclick = () => showDetails(s);
     return b;
   }));
@@ -128,16 +129,21 @@ function renderStats() {
 /** 12.34, 14.34+ with a two second penalty, DNF */
 const timeText = (s) => (s.dnf ? 'DNF' : fmt(s.time) + (s.penalty ? '+' : ''));
 
+/** Today, 05:45. Yesterday, 23:10. 3 December, 18:20 */
+function whenText(date) {
+  const d = new Date(date), now = new Date(), start = new Date(now.getFullYear(), now.getMonth(), now.getDate()), time = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+  const day = d >= start ? t('Today') : d >= new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1) ? t('Yesterday') : d.toLocaleDateString(locale(), { day: 'numeric', month: 'long', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+  return `${day}, ${time}`;
+}
+
 const others = (s) => data.solves.filter((x) => x !== s);
 
 function showDetails(s) {
   const place = s.dnf ? 9 : placeOf(s, data.solves), d = $('details');
   $('details-body').replaceChildren(...[
-    el('div', { className: 'big' }, place <= 3 ? medal(place, 44) : null, el('h2', { textContent: timeText(s) })),
-    el('p', { textContent: t('Solve {n}, {date}', { n: data.solves.indexOf(s) + 1, date: new Date(s.date).toLocaleString(locale()) }) + `, ${METHODS[methodOf(s)]}${s.mode ? `, ${t(MODES[s.mode])}` : ''}` }),
-    penaltyPick(s),
+    el('div', { className: 'big' }, place <= 3 ? medal(place, 56) : null, el('h2', { textContent: timeText(s) }), el('div', { className: 'tags' }, ...[whenText(s.date), METHODS[methodOf(s)], s.mode && t(MODES[s.mode])].filter(Boolean).map((x) => el('span', { textContent: x })))),
     ...solveReport(s, others(s), el('div', {}, el('h3', { textContent: t('Scramble') }), el('p', { className: 'moves', textContent: s.scramble || t('no scramble') }))),
-    share(s),
+    el('div', { className: 'solve-foot' }, share(s), penaltyPick(s)),
   ].filter(Boolean));
   d.returnValue = '';
   d.onclose = () => { hideTip(); if (d.returnValue === 'delete') remove(s); };
@@ -200,9 +206,9 @@ let shown = null;
 function showResult(solve, quiet = false) {
   shown = solve;
   document.body.classList.toggle('result', !!solve);
-  const v = solve && verdict(solve, others(solve));
+  const v = solve && verdict(solve, others(solve), { drills: data.drills, series: data.series });
   document.body.classList.toggle('record', !!v?.record);
-  $('breakdown').replaceChildren(...(solve ? [v.node, share(solve), ...solveReport(solve, others(solve))] : []));
+  $('breakdown').replaceChildren(...(solve ? [el('div', { className: 'result-head' }, v.node, share(solve)), ...solveReport(solve, others(solve))] : []));
   if (v?.record && !quiet) confetti();
   $('breakdown').scrollTop = 0;
   return v;
@@ -850,6 +856,8 @@ $('reset').onclick = async () => {
   } catch (e) { console.warn(e); hint('The command did not reach the cube. Try again.'); }
 };
 $('align').onclick = () => view.align();
+function renderAchievements() { $('achievements-body').replaceChildren(...achievementsPage(data)); }
+$('open-achievements').onclick = () => { renderAchievements(); $('achievements').showModal(); $('achievements').scrollTop = 0; };
 $('open-stats').onclick = () => { renderStatistics(); $('statistics').showModal(); $('statistics').scrollTop = 0; };
 $('statistics').addEventListener('close', hideTip);
 
@@ -891,16 +899,27 @@ function renderMini() {
 // ---------- update ----------
 
 let update = null;
+/** The button is always there: it checks for updates, and once there is one it installs it */
 function renderUpdate() {
-  if (!update) return;
-  $('update').hidden = false;
-  $('update').title = t(update.manual ? 'Version {version} is out. It has to be downloaded in full, the download page will open' : 'Version {version} is out. The app will restart, your solves are kept', update);
+  const b = $('update');
+  b.classList.toggle('ready', !!update);
+  b.querySelector('span').textContent = update ? t('Update') : '';
+  b.ariaLabel = t(update ? 'Update' : 'Check for updates');
+  b.title = update ? t(update.manual ? 'Version {version} is out. It has to be downloaded in full, the download page will open' : 'Version {version} is out. The app will restart, your solves are kept', update) : t('Check for updates');
 }
 window.host.onUpdate((info) => { update = info; renderUpdate(); });
+async function lookForUpdate() {
+  const buttons = [$('update'), $('check-update')];
+  buttons.forEach((b) => { b.disabled = true; });
+  const r = await window.host.checkUpdate();
+  buttons.forEach((b) => { b.disabled = false; });
+  toast({ latest: 'This is the latest version', error: 'Could not check for updates' }[r] ?? 'A new version is out: press Update at the top');
+}
 $('update').onclick = async () => {
   if (phase === 'run') return;
+  if (!update) return lookForUpdate();
   const error = await window.host.installUpdate();
-  if (error) hint('The update was not installed, the previous version still works. Check that the app is in a normal folder, not in Program Files.');
+  if (error) toast('The update was not installed, the previous version still works. Check that the app is in a normal folder, not in Program Files.');
 };
 
 // ---------- settings ----------
@@ -932,7 +951,7 @@ function openSettings(on) {
   renderKnownCube();
   $('close-settings').focus({ preventScroll: true });
 }
-$('open-settings').onclick = () => openSettings(true);
+$('open-settings').onclick = () => openSettings($('settings').hidden);
 $('close-settings').onclick = () => openSettings(false);
 
 function renderKnownCube() {
@@ -969,12 +988,7 @@ $('import').onclick = async () => {
   toast('Added: {solves}', { solves: solvesText(added.length) }, 'Undo', () => { data.solves = before; refresh(); });
 };
 $('open-folder').onclick = () => window.host.openFolder();
-$('check-update').onclick = async () => {
-  $('check-update').disabled = true;
-  const r = await window.host.checkUpdate();
-  $('check-update').disabled = false;
-  toast({ latest: 'This is the latest version', error: 'Could not check for updates' }[r] ?? 'A new version is out: press Update at the top');
-};
+$('check-update').onclick = lookForUpdate;
 window.host.version().then((v) => { $('version').textContent = v; });
 
 /** Old solves have no method. They all get the same one, judged by how the first two layers were solved */

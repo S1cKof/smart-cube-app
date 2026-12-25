@@ -82,6 +82,7 @@ assert.equal(averageOf([10, 20, 30, 40, Infinity], 5), 30); assert.equal(average
     return out; };
   const text = "L2 D B L F' R U2 R' U R2 U R U' R' U R U R' U R U2 R' U M' U2 M U M' U M U2 M' U2 M2 U M2 U2 M' U2 M'";
   const roux = flat(text).map((m, i) => [m, i * 100]);
+  globalThis.recorded = { roux };
   const r = A.analyseSolve(roux, 'roux');
   assert.deepEqual(r.stages.map((s) => s.id), ['fb', 'sb', 'cmll', 'lse'].filter((x) => r.stages.some((s) => s.id === x)));
   const lseStart = flat("L2 D B L F' R U2 R' U R2 U R U' R' U R U R' U R U2 R'").length;
@@ -128,5 +129,25 @@ assert.equal(averageOf([10, 20, 30, 40, Infinity], 5), 30); assert.equal(average
   const got = Array.from({ length: 400 }, () => pickCase('pll', drills, null)); assert.ok(got.filter((x) => x === 'T').length > 400 / 21 * 2, 'a weak case comes more often'); assert.ok(!Array.from({ length: 100 }, () => pickCase('pll', drills, 'T')).includes('T'));
   const s = new Series('comp'); [10, 12, 14, 16].forEach((x) => s.add(x)); assert.deepEqual(s.outlook(9), [12, 14]); s.add(Infinity); assert.equal(s.average, 14);
   const z = new Series('comp'); [10, 12, Infinity, Infinity].forEach((x) => z.add(x)); assert.equal(z.outlook(9)[1], Infinity); z.add(11); assert.equal(z.average, Infinity);
+}
+{
+  const { achievements, newlyEarned, progress } = await import('../app/achievements.js');
+  const flat = (g) => g.flatMap((x) => [...x.ladders.flatMap((l) => l.steps), ...x.singles]), got = (solves, more = {}) => flat(achievements({ solves, ...more })).filter((x) => x.ok).map((x) => x.id);
+  const solve = (time, day = 1, hour = 12, more = {}) => ({ date: new Date(2026, 4, day, hour).toISOString(), time, turns: 60, ...more });
+  const all = flat(achievements({ solves: [] })); assert.ok(all.length > 150 && all.every((x) => !x.ok && x.name)); assert.equal(new Set(all.map((x) => x.id)).size, all.length); assert.equal(progress(achievements({ solves: [] })).done, 0);
+  const one = got([solve(59990)]); assert.ok(one.includes('single-60') && !one.includes('single-50')); assert.ok(!got([solve(60000)]).includes('single-60'));
+  assert.ok(!got([solve(9000, 1, 12, { dnf: true })]).includes('single-60'));
+  const special = got([solve(22220, 1, 3), solve(22229, 2, 6), solve(23320, 3), solve(31000, 5)]);
+  for (const id of ['same', 'twins', 'night', 'morning', 'palindrome', 'round', 'streak-3']) assert.ok(special.includes(id), id); assert.ok(!special.includes('new-year') && !special.includes('streak-7'));
+  assert.ok(got([solve(30000), { ...solve(30000), date: new Date(2027, 0, 1).toISOString() }]).includes('new-year')); assert.ok(got([solve(40000), solve(1, 2, 12, { dnf: true }), solve(39000, 3)]).includes('phoenix'));
+  const five = [1, 2, 3, 4, 5].map((i) => solve(30000 + i * 100, i)); assert.ok(got(five).includes('spread-1')); assert.ok(!got([...five.slice(0, 4), solve(30000, 6, 12, { dnf: true })]).includes('spread-10'));
+  // Of one ladder only the highest new step is named, the very first solve is not congratulated
+  assert.deepEqual(newlyEarned({ solves: [] }, { solves: five.slice(0, 1) }), []); const jump = newlyEarned({ solves: [solve(59000)] }, { solves: [solve(59000), solve(19000, 2)] }); assert.equal(jump.filter((x) => x.startsWith('Faster')).length, 1); assert.ok(jump.includes('Faster than 20\u00a0s'));
+  // A method has to be seen in the moves: a layer by layer solve gives nothing for CFOP or Roux
+  const src = JSON.parse(fs.readFileSync(new URL('./swapped-solve.json', import.meta.url)))[1], i = src.findIndex((x, k) => x[0] === "F'" && src[k + 1][0] === 'U' && src[k + 1][1] - x[1] === 13);
+  [src[i][0], src[i + 1][0]] = [src[i + 1][0], src[i][0]];
+  const raw = A.pack(src.map(([m, at]) => [m, at - src[0][1]])), ROUX = A.pack(recorded.roux), as = (method) => got([solve(20000, 1, 12, { raw, method })]);
+  assert.ok(as('layers').includes('layers-count-1')); assert.ok(!as('cfop').includes('cfop-count-1')); assert.ok(!as('roux').includes('roux-count-1'));
+  assert.ok(got([solve(20000, 1, 12, { raw: ROUX, method: 'roux' })]).includes('roux-count-1'));
 }
 console.log('logic OK');

@@ -1,18 +1,22 @@
-// Draws app/icon.ico
+// Draws the app icon, the sign in the header and the medals: <app>.exe test/icon.cjs
 const { app, BrowserWindow } = require('electron');
-const fs = require('fs'), path = require('path');
+const fs = require('fs'), path = require('path'), { pathToFileURL } = require('url');
+const root = path.join(__dirname, '../app'), img = path.join(root, 'img');
 app.whenReady().then(async () => {
-  const w = new BrowserWindow({ show: false });
-  await w.loadURL('data:text/html,<p>');
-  const url = await w.webContents.executeJavaScript(`(() => {
-    const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
-    const face = (o, a, b, cols) => { for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { const p = (u, v) => [o[0]+a[0]*u/3+b[0]*v/3, o[1]+a[1]*u/3+b[1]*v/3], e = .06;
-      g.beginPath(); g.moveTo(...p(i+e,j+e)); g.lineTo(...p(i+1-e,j+e)); g.lineTo(...p(i+1-e,j+1-e)); g.lineTo(...p(i+e,j+1-e)); g.closePath(); g.fillStyle = cols; g.strokeStyle = cols; g.lineJoin = 'round'; g.lineWidth = 4; g.fill(); g.stroke(); } };
-    g.beginPath(); [[128,8],[236,68],[236,188],[128,248],[20,188],[20,68]].forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p)); g.closePath(); g.lineJoin='round'; g.lineWidth=14; g.strokeStyle=g.fillStyle='#101114'; g.fill(); g.stroke();
-    face([128,8],[108,60],[-108,60],'#f4f5f2'); face([20,68],[108,60],[0,120],'#13a24a'); face([128,128],[108,-60],[0,120],'#d9262e');
-    return c.toDataURL('image/png'); })()`);
-  const png = Buffer.from(url.split(',')[1], 'base64'), h = Buffer.alloc(22);
-  h.writeUInt16LE(1, 2); h.writeUInt16LE(1, 4); h.writeUInt16LE(1, 10); h.writeUInt16LE(32, 12); h.writeUInt32LE(png.length, 14); h.writeUInt32LE(22, 18);
-  fs.writeFileSync(path.join(__dirname, '../app/icon.ico'), Buffer.concat([h, png]));
+  const w = new BrowserWindow({ show: false, webPreferences: { webSecurity: false } });
+  const blank = path.join(app.getPath('temp'), 'smart-cube-blank.html'); fs.writeFileSync(blank, '<p>');
+  await w.loadFile(blank);
+  const js = (code) => w.webContents.executeJavaScript(`import('${pathToFileURL(path.join(__dirname, 'art.mjs'))}').then((a) => { ${code} })`);
+  const cube = async (o) => Buffer.from((await js(`return a.cube(${JSON.stringify(o)}).toDataURL('image/png');`)).split(',')[1], 'base64');
+  fs.mkdirSync(img, { recursive: true });
+  // Small sizes have fewer and larger stickers
+  const sizes = [[16, 2], [24, 2], [32, 2], [48, 3], [64, 3], [128, 3], [256, 3]], pictures = [];
+  for (const [size, n] of sizes) pictures.push(await cube({ size, n }));
+  const head = Buffer.alloc(6 + 16 * sizes.length); head.writeUInt16LE(1, 2); head.writeUInt16LE(sizes.length, 4);
+  let at = head.length;
+  sizes.forEach(([size], i) => { const p = 6 + 16 * i; head[p] = head[p + 1] = size % 256; head.writeUInt16LE(1, p + 4); head.writeUInt16LE(32, p + 6); head.writeUInt32LE(pictures[i].length, p + 8); head.writeUInt32LE(at, p + 12); at += pictures[i].length; });
+  fs.writeFileSync(path.join(root, 'icon.ico'), Buffer.concat([head, ...pictures]));
+  fs.writeFileSync(path.join(img, 'mark.png'), await cube({ size: 72, n: 3 }));
+  for (const place of [1, 2, 3]) fs.writeFileSync(path.join(img, `medal-${place}.svg`), await js(`return a.medal(${place});`));
   app.exit(0);
-});
+}).catch((e) => { console.error(e); app.exit(1); });

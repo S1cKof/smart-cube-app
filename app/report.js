@@ -2,7 +2,7 @@
 import { t, locale } from './i18n.js';
 import { report, methodOf, METHODS, STAGES, FACE_COLOR, PAUSE_MS } from './steps.js';
 import { averageOf } from './cube.js';
-import { insights } from './insights.js';
+import { newlyEarned } from './achievements.js';
 import { growthPage } from './growth.js';
 import { el, fmt, movesText, mean, hover, hideTip, solvesText, svg, medal } from './ui.js';
 
@@ -53,7 +53,7 @@ function timeline(r, total) {
   return el('div', {}, bar, axis);
 }
 
-const facts = (rows) => el('dl', { className: 'facts' }, ...rows.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }))));
+const facts = (rows, look = '') => el('dl', { className: `facts ${look}` }, ...rows.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }))));
 
 /** Place among all solves: 1 is the best */
 export const placeOf = (solve, all) => 1 + all.filter((s) => s !== solve && !s.dnf && s.time < solve.time).length;
@@ -68,7 +68,8 @@ export function miniBar(solve, longest) {
 }
 
 /** Result of the solve that has just ended in one phrase */
-export function verdict(solve, others) {
+export function verdict(solve, others, data = {}) {
+  const others0 = others;
   others = others.filter((s) => !s.dnf);
   if (solve.dnf) return { place: Infinity, earned: [], record: false, node: el('div', { className: 'verdict' }, el('div', {}, el('b', { textContent: 'DNF' }), el('span', { textContent: t('This solve does not count in records and averages') }))) };
   const place = placeOf(solve, others), avg = mean(others.map((s) => s.time));
@@ -79,57 +80,8 @@ export function verdict(solve, others) {
   else if (place === 1) { title = t('New record'); text = t('{x} faster than the previous record {y}', { x: fmt(prev - solve.time), y: fmt(prev) }); }
   else if (place <= 3) title = t(place === 2 ? 'Second best time ever' : 'Third best time ever');
   else title = solve.time < avg ? t('Faster than usual') : t('Place {n} of {all}', { n: place, all: others.length + 1 });
-  const earned = newBadges(solve, others);
-  return { place, earned, record: prev !== null && place === 1, node: el('div', { className: 'verdict' }, place <= 3 ? medal(place, 42) : null, el('div', {}, el('b', { textContent: title }), el('span', { textContent: text }), earned.length ? el('span', { className: 'earned', textContent: t(earned.length > 1 ? 'New achievements: {list}' : 'New achievement: {list}', { list: earned.join(', ') }) }) : null)) };
-}
-
-/** Achievements: [title, note, earned or not, sticker colour] */
-function badgeList(all) {
-  const solves = all.filter((s) => !s.dnf);
-  if (!solves.length) return [];
-  const best = Math.min(...solves.map((s) => s.time)) / 1000, n = solves.length;
-  const turns = Math.min(...solves.map((s) => s.turns)), reps = solves.map((s) => [s, report(s)]).filter(([, r]) => r);
-  const calm = Math.min(1, ...reps.map(([, r]) => r.think / r.times.at(-1))), crossed = reps.filter(([s]) => methodOf(s) !== 'roux'), paired = reps.filter(([s]) => methodOf(s) === 'cfop'), cross = Math.min(Infinity, ...crossed.map(([, r]) => r.stages.find((g) => g.id === 'cross')?.ms ?? Infinity)) / 1000;
-  const pairs = Math.max(0, ...paired.map(([, r]) => r.steps.filter((x) => x.kind === 'pair').length));
-  const left = (goal) => t('{x} to go', { x: fmt((best - goal) * 1000 + 10) });
-  const time = [40, 35, 30, 25, 20, 15, 10], next = time.findIndex((x) => best >= x);
-  const count = [10, 50, 100, 500, 1000], nextN = count.findIndex((c) => n < c);
-  const out = [];
-  time.slice(0, next < 0 ? time.length : next).slice(-2).forEach((x) => out.push([t('Under {x}\u00a0s', { x }), t('Best {x}', { x: fmt(best * 1000) }), true, '#ffd21c']));
-  if (next >= 0) out.push([t('Under {x}\u00a0s', { x: time[next] }), left(time[next]), false, '#ffd21c']);
-  count.slice(0, nextN < 0 ? count.length : nextN).slice(-1).forEach((c) => out.push([t('{n} solves', { n: c }), t('{n} in total', { n }), true, '#1f62d6']));
-  if (nextN >= 0) out.push([t('{n} solves', { n: count[nextN] }), t('{n} done', { n }), false, '#1f62d6']);
-  const one = (title, ok, now, color) => out.push([title, now, ok, color]);
-  one(t('Under 100 moves'), turns < 100, t('Best {x}', { x: turns }), '#13a24a');
-  if (turns < 100) one(t('Under 80 moves'), turns < 80, t('Best {x}', { x: turns }), '#13a24a');
-  if (reps.length) {
-    one(t('Pauses under 40%'), calm < 0.4, t('Best {x}', { x: `${Math.round(calm * 100)}%` }), '#ff7a1a');
-  }
-  // Goals of a method are only shown to those who use it
-  if (crossed.length) {
-    one(t('Cross in 3 s'), cross < 3, t('Best {x}', { x: fmt(cross * 1000) }), '#f4f5f2');
-  }
-  if (paired.length) {
-    one(t('F2L with 4 pairs'), pairs >= 4, t('Best {n} of 4', { n: pairs }), '#d9262e');
-  }
-  return out;
-}
-
-/** Achievements earned by this very solve */
-export function newBadges(solve, others) {
-  if (!others.length) return [];
-  const titles = (l) => badgeList(l).filter((b) => b[2]).map((b) => b[0]);
-  const had = titles(others);
-  return titles([...others, solve]).filter((x) => !had.includes(x));
-}
-
-function badges(solves) {
-  return el('div', { className: 'badges' }, ...badgeList(solves).map(([title, text, ok, color]) => el('div', { className: `badge${ok ? '' : ' locked'}` },
-    svg('svg', { width: 34, height: 34, viewBox: '0 0 34 34', 'aria-hidden': 'true' },
-      svg('rect', { x: 1, y: 1, width: 32, height: 32, rx: 8, fill: ok ? color : 'none', stroke: ok ? color : 'var(--dim)', 'stroke-width': 2 }),
-      ok ? svg('path', { d: 'M10 17.5l5 5 9.5-11', fill: 'none', stroke: 'var(--ink)', 'stroke-width': 3.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
-        : svg('path', { d: 'M11 16v-3a6 6 0 0 1 12 0v3M10 16h14v9H10z', fill: 'none', stroke: 'var(--dim)', 'stroke-width': 2.2, 'stroke-linejoin': 'round' })),
-    el('div', {}, el('b', { textContent: title }), el('small', { textContent: ok ? t('Earned') : text })))));
+  const earned = newlyEarned({ ...data, solves: others0 }, { ...data, solves: [...others0, solve] });
+  return { place, earned, record: prev !== null && place === 1, node: el('div', { className: 'verdict' }, place <= 3 ? medal(place, 42) : null, el('div', {}, el('b', { textContent: title }), el('span', { textContent: text }), earned.length ? el('span', { className: 'earned', textContent: t(earned.length > 1 ? 'New achievements: {list}' : 'New achievement: {list}', { list: earned.slice(0, 3).join(', ') + (earned.length > 3 ? t(' and {n} more', { n: earned.length - 3 }) : '') }) }) : null)) };
 }
 
 let spoilerOpen = false; // until the app is closed
@@ -161,18 +113,17 @@ export function solveReport(solve, others, extra = null) {
   }
   const cols = head(t('Stage'), t('Moves'), t('Thinking'), t('Turning'), t('Turns'), t('Time'), t('Vs usual'));
   cols.children[1].className = '';
-  const longest = [...r.steps].sort((a, b) => b.think - a.think)[0];
   const lost = (solve.notes || []).includes('resync');
-  let notes = null;
-  try { notes = insights(solve, same); } catch (e) { console.warn(e); }
+  const stages = r.stages.map((g) => {
+    const u = usual[g.id], diff = u && same.length >= 3 ? g.ms - u.typical : null;
+    return el('div', { className: `part ${g.id}`, title: diff === null ? '' : t('Usually {x}', { x: fmt(u.typical) }) }, el('small', {}, el('i', { className: `key ${g.id}` }), STAGES[g.id]), el('b', { textContent: fmt(g.ms) }),
+      diff === null ? null : el('span', { className: Math.abs(diff) < 300 ? '' : diff < 0 ? 'better' : 'worse', textContent: signed(diff) }));
+  });
   return [
-    notes?.text.length ? el('p', { className: 'summary', textContent: notes.text.join(' ') }) : null,
-    notes?.items.length ? el('div', { className: 'insights' }, ...notes.items.map((i) => el('div', { className: `insight ${i.good ? 'good' : 'bad'}`, title: i.good ? t('How much time this saved') : t('How much time this cost') },
-      el('b', { textContent: i.title }), el('small', { textContent: i.text }), el('strong', { textContent: signed(i.ms) })))) : null,
     facts([[t('Thinking'), `${fmt(r.think)} (${pct(r.think, r.times.at(-1))})`], [t('Turning'), fmt(r.exec)], [t('Turns'), solve.turns], [t('TPS (with pauses)'), tpsPair([solve])],
-      [t('Turn in a burst'), r.turnMs === null ? '-' : t('{x} ms', { x: Math.round(r.turnMs) })], [t('Vs average'), avg === null ? '-' : signed(solve.time - avg)]]),
-    timeline(r, r.times.at(-1)),
-    el('p', { className: 'note', textContent: t('Pale: pauses longer than {x} s, bright: turns.', { x: PAUSE_MS / 1000 }) + (longest?.think ? t(' You thought the longest here: {step}, {x}.', { step: longest.name.toLowerCase(), x: fmt(longest.think) }) : '') }),
+      [t('Turn in a burst'), r.turnMs === null ? '-' : t('{x} ms', { x: Math.round(r.turnMs) })], [t('Vs average'), avg === null ? '-' : signed(solve.time - avg)]], 'even'),
+    Object.assign(timeline(r, r.times.at(-1)), { title: t('Pale: pauses longer than {x} s, bright: turns.', { x: PAUSE_MS / 1000 }) }),
+    el('div', { className: 'parts' }, ...stages),
     lost ? el('p', { className: 'note worse', textContent: t('Some moves were lost over the link, the breakdown may be inaccurate.') }) : null,
     el('details', { className: 'spoiler', open: spoilerOpen, ontoggle: (e) => { spoilerOpen = e.target.open; } }, el('summary', { textContent: t('All moves by stage') }),
     el('table', { className: 'report' }, el('thead', {}, cols), body),
@@ -267,7 +218,6 @@ export function statsPage(every, open, rerender) {
     facts([[t('Solves'), used.length], [t('Worst'), fmt(Math.max(...times))], [t('Spread'), sd === null ? '-' : `±${fmt(sd)}`],
       ['ao5', fmt(averageOf(times, 5))], ['ao12', fmt(averageOf(times, 12))], 
       [t('Turns'), mean(used.map((s) => s.turns)).toFixed(0)], [t('TPS (with pauses)'), tpsPair(used)], [t('Pauses'), reps.length ? pct(think, whole) : '-']]),
-    el('h3', { textContent: t('Achievements') }), badges(solves),
     el('h3', { textContent: trend ? t('Progress') : t('Solve times') }),
     el('div', { className: 'segment fit', role: 'group', ariaLabel: t('Chart') }, ...[[false, t('Each solve')], [true, t('Progress')]].map(([on, name]) => el('button', { textContent: name, ariaPressed: String(on === trend), onclick: () => { trend = on; rerender(); } }))),
     ...(trend ? growthPage(used, mine, rerender) : [timesChart(used, solves.length - used.length, open)]),

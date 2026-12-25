@@ -11,7 +11,7 @@
 </head>
 <body>
 <header>
-  <span class="logo" aria-hidden="true"><i style="background:#f4f5f2"></i><i style="background:#ff7a1a"></i><i style="background:#1f62d6"></i><i style="background:#13a24a"></i><i style="background:#ffd21c"></i><i style="background:#d9262e"></i><i style="background:#1f62d6"></i><i style="background:#f4f5f2"></i><i style="background:#13a24a"></i></span>
+  <img class="logo" src="img/mark.png" alt="">
   <div id="status" data-state="off"><i></i><span id="status-text" data-t>Cube not connected</span><span id="battery"></span></div>
   <div id="link" data-level="off" title="The longest gap between packets from the cube, or its reply time at rest" data-t-title>
     <span class="bars"><i></i><i></i><i></i><i></i></span>
@@ -19,11 +19,12 @@
     <canvas id="link-graph" width="160" height="44"></canvas>
   </div>
   <div class="actions">
-    <button id="update" hidden data-t>Update</button>
     <button id="align" hidden title="Hold the cube with white on top and green in front" data-t-title data-t>Align</button>
     <button id="reset" hidden title="Press if the cube in your hands is solved but the one on the screen is not" data-t-title data-t>Cube is solved</button>
     <button id="connect" class="primary" data-t>Connect</button>
-    <button id="mini" aria-label="Mini window" title="Mini window on top of the others"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h5"/><rect class="small" x="13" y="13" width="9" height="7" rx="1.5"/><path class="back" d="M12 14.5L7.5 10M7.5 13.5V10H11"/></svg></button>
+    <button id="update" class="tool"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v11M7.5 10.5l4.5 4.5 4.5-4.5M4.5 19.5h15"/></svg><span></span></button>
+    <button id="open-settings" class="tool" aria-label="Settings" title="Settings" data-t-title><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.3 5.1L10.5 2.5L13.5 2.5L13.7 5.1L15.7 5.9L17.6 4.2L19.8 6.4L18.1 8.3L18.9 10.3L21.5 10.5L21.5 13.5L18.9 13.7L18.1 15.7L19.8 17.6L17.6 19.8L15.7 18.1L13.7 18.9L13.5 21.5L10.5 21.5L10.3 18.9L8.3 18.1L6.4 19.8L4.2 17.6L5.9 15.7L5.1 13.7L2.5 13.5L2.5 10.5L5.1 10.3L5.9 8.3L4.2 6.4L6.4 4.2L8.3 5.9Z"/><circle cx="12" cy="12" r="3.2"/></svg></button>
+    <button id="mini" class="tool" aria-label="Mini window" title="Mini window on top of the others"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h5"/><rect class="small" x="13" y="13" width="9" height="7" rx="1.5"/><path class="back" d="M12 14.5L7.5 10M7.5 13.5V10H11"/></svg></button>
   </div>
 </header>
 <main>
@@ -58,10 +59,8 @@
   <aside>
     <div id="podium"></div>
     <dl id="stats"></dl>
-    <div class="list-head"><h2><bdi data-t>Your solves</bdi> <span id="count"></span></h2><div>
-      <button id="open-settings" aria-label="Settings" title="Settings" data-t-title><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h9.5M18.5 7H21M3 17h2.5M11.5 17H21"/><circle cx="15.5" cy="7" r="2.8"/><circle cx="8.5" cy="17" r="2.8"/></svg></button>
-      <button id="open-stats" data-t>Statistics</button>
-    </div></div>
+    <nav><button id="open-stats" data-t>Statistics</button><button id="open-achievements" data-t>Achievements</button></nav>
+    <div class="list-head"><h2><bdi data-t>Your solves</bdi> <span id="count"></span></h2></div>
     <div id="history"></div>
   </aside>
 </main>
@@ -119,6 +118,10 @@
 <dialog id="statistics">
   <form method="dialog" class="dialog-head"><h2 data-t>Statistics</h2><button autofocus data-t>Close</button></form>
   <div id="statistics-body"></div>
+</dialog>
+<dialog id="achievements">
+  <form method="dialog" class="dialog-head"><h2 data-t>Achievements</h2><button autofocus data-t>Close</button></form>
+  <div id="achievements-body"></div>
 </dialog>
 <dialog id="details">
   <form method="dialog" class="corner-buttons">

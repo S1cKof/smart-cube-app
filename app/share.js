@@ -2,20 +2,13 @@
 import { t, locale } from './i18n.js';
 import { report, methodOf, METHODS, STAGES } from './steps.js';
 import { tpsPair } from './report.js';
-import { el, fmt, METAL } from './ui.js';
+import { el, fmt } from './ui.js';
 
 const W = 1200, H = 630, FONT = 'Bahnschrift, "Segoe UI", sans-serif';
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const stageColor = (id) => { const i = el('i', { className: id, hidden: true }); document.body.append(i); const c = getComputedStyle(i).getPropertyValue('--c').trim(); i.remove(); return c; };
 
-function medalOn(g, place, x, y, r) {
-  const [face, rim, ink] = METAL[place], k = r / 16;
-  const band = (color, points) => { g.fillStyle = color; g.beginPath(); points.forEach(([a, b], i) => g[i ? 'lineTo' : 'moveTo'](x + (a - 20) * k, y + (b - 31) * k)); g.fill(); };
-  band('#d9262e', [[8, 0], [18, 0], [23, 17], [14, 17]]);
-  band('#1f62d6', [[32, 0], [22, 0], [17, 17], [26, 17]]);
-  for (const [color, size] of [[rim, 16], [face, 12.5]]) { g.fillStyle = color; g.beginPath(); g.arc(x, y, size * k, 0, 7); g.fill(); }
-  g.fillStyle = ink; g.font = `700 ${17 * k}px ${FONT}`; g.textAlign = 'center'; g.fillText(place, x, y + 6 * k); g.textAlign = 'left';
-}
+const MEDALS = [1, 2, 3].map((n) => Object.assign(new Image(), { src: `img/medal-${n}.svg` }));
 
 /** place: 1 to 3 gets a medal, 1 is the record */
 export function drawCard(solve, place) {
@@ -34,7 +27,7 @@ export function drawCard(solve, place) {
   const time = solve.dnf ? 'DNF' : fmt(solve.time) + (solve.penalty ? '+' : '');
   const wide = text(time, X - 6, 298, 190, place === 1 && medal ? css('--gold') : light);
   if (medal) {
-    medalOn(g, place, X + wide + 78, 246, 46);
+    g.drawImage(MEDALS[place - 1], X + wide + 26, 180, 104, 104);
     const words = t({ 1: 'Personal record', 2: 'Second best time ever', 3: 'Third best time ever' }[place]);
     g.font = `600 30px ${FONT}`;
     if (X + wide + 146 + g.measureText(words).width < W - X) text(words, X + wide + 146, 256, 30, light);

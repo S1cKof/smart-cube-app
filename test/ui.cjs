@@ -59,7 +59,9 @@ async function main() {
   const played = await js('cubeTest.sounds.played'), uniq = [...new Set(played)]; console.log('sounds', played.filter((x) => x !== 'tick').join(' '));
   for (const id of ['connect', 'ready', 'wrong', 'finish', 'record']) assert.ok(uniq.includes(id), 'did not play ' + id);
   assert.equal(played.filter((x) => x === 'connect').length, 1);
-  assert.ok(await js(`document.querySelector('#breakdown .summary').textContent.length>20`), 'no insights');
+  assert.ok(await js(`document.querySelectorAll('#breakdown .part').length>0&&!document.querySelector('.summary')`));
+  await js(`document.getElementById('open-achievements').click()`); assert.ok(await js(`document.querySelectorAll('#achievements .gem').length>150&&document.querySelectorAll('#achievements .gem:not(.locked, .next)').length>3`)); await shot('11-achievements'); await js(`document.getElementById('achievements').close()`);
+  assert.ok(await js(`[...document.images].every((i)=>i.complete&&i.naturalWidth)`), 'a picture did not load');
   await js(`document.getElementById('open-settings').click()`); await shot('11-sound');
   await js(`document.getElementById('mute').click()`); assert.deepEqual(await js('[cubeTest.sounds.gain.gain.value, cubeTest.data.sound.muted]'), [0, true]);
   const np = await js('cubeTest.sounds.played.length'); await js(`document.querySelector('#sound-list button').click()`); assert.equal(await js('cubeTest.sounds.played.length'), np);
@@ -89,7 +91,8 @@ async function main() {
   { const md = fs.readFileSync(path.join(process.env.SMARTCUBE_DATA, 'solves-analysis.md'), 'utf8'); assert.equal((md.match(/^### \d+ \| /gm) || []).length, 6); assert.equal((md.match(/^raw: /gm) || []).length, 6); }
   await js(`document.querySelector('#history button').click()`); await shot('8-details');
   {
-    let card = null; clipboard.writeImage = (i) => { card = i.getSize(); }; // the real clipboard is left alone
+    let card = null; assert.equal(typeof clipboard.write, 'function'); // Electron has already renamed it once
+    clipboard.write = async ([item]) => { const png = Buffer.from(await (await item.getType('image/png')).arrayBuffer()); card = { width: png.readUInt32BE(16), height: png.readUInt32BE(20) }; }; // the real clipboard is left alone
     await js(`document.querySelector('#details .share button').click()`); await sleep(300); assert.deepEqual(card, { width: 1200, height: 630 }); assert.equal(await js(`document.querySelector('#details .share button').textContent`), 'Copied');
     const png = path.join(process.env.SMARTCUBE_DATA, 'card.png'); dialog.showSaveDialog = async () => ({ filePath: png });
     await js(`document.querySelectorAll('#details .share button')[1].click()`); await sleep(300); assert.equal(fs.readFileSync(png).toString('latin1', 1, 4), 'PNG');

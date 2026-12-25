@@ -38,16 +38,9 @@ export const hideTip = () => { tip.hidden = true; };
 const NS = 'http://www.w3.org/2000/svg';
 export const svg = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.append(...kids); return e; };
 
-export const METAL = { 1: ['#ffc53d', '#d99a12', '#7a4d00'], 2: ['#dbe5e8', '#9fb2b8', '#44565b'], 3: ['#e8a06a', '#b96f3b', '#5e2f10'] };
 const PLACE = labels({ 1: 'First place', 2: 'Second place', 3: 'Third place' });
-/** Medal with a ribbon for places 1-3 */
-export function medal(place, size = 40) {
-  const [face, rim, ink] = METAL[place];
-  const digit = svg('text', { x: 20, y: 37, 'text-anchor': 'middle', 'font-family': 'Bahnschrift, Segoe UI', 'font-weight': 700, 'font-size': 17, fill: ink }, String(place));
-  return svg('svg', { class: 'medal', width: size, height: size * 1.2, viewBox: '0 0 40 48', role: 'img', 'aria-label': PLACE[place] },
-    svg('path', { d: 'M8 0h10l5 17h-9z', fill: '#d9262e' }), svg('path', { d: 'M32 0H22l-5 17h9z', fill: '#1f62d6' }),
-    svg('circle', { cx: 20, cy: 31, r: 16, fill: rim }), svg('circle', { cx: 20, cy: 31, r: 12.5, fill: face }), digit);
-}
+/** Medal for places 1-3, drawn by test/icon.cjs */
+export const medal = (place, size = 40) => el('img', { className: 'medal', src: `img/medal-${place}.svg`, width: size, height: size, alt: PLACE[place], draggable: false });
 
 /** Cube stickers rain from above */
 export function confetti() {

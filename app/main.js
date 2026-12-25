@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, protocol, net, Menu, screen, shell, dialog, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, net, Menu, screen, shell, dialog, clipboard, ClipboardItem } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -76,7 +76,7 @@ function startScan(autoId) {
 // ---------- mini window ----------
 // The same window, only small and on top of the others: the cube link lives in it and is not interrupted
 const FULL = { width: 940, height: 640 }, MINI = { width: 320, height: 380 };
-const BAR = { color: '#0b1220', symbolColor: '#f6f3e8' };
+const BAR = { color: '#04070d', symbolColor: '#f6f3e8' };
 const miniFile = () => path.join(app.getPath('userData'), 'mini-window.json');
 let full = null; // { bounds, maximized } of the normal window while the small one is on
 
@@ -215,7 +215,7 @@ ipcMain.handle('import', async () => {
     return got;
   } catch (e) { return { error: e.message }; }
 });
-ipcMain.handle('copy-image', (_e, bytes) => { clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(bytes))); return true; });
+ipcMain.handle('copy-image', async (_e, bytes) => { await clipboard.write([new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })]); return true; });
 ipcMain.handle('save-image', async (_e, bytes, name) => {
   const { filePath } = await dialog.showSaveDialog(win, { defaultPath: path.basename(String(name)), filters: [{ name: 'PNG', extensions: ['png'] }] });
   if (!filePath) return false;
