@@ -3,6 +3,7 @@ const { app, BrowserWindow } = require('electron');
 const fs = require('fs'), path = require('path'), os = require('os'), assert = require('assert/strict');
 const out = path.join(__dirname, 'out'); fs.mkdirSync(out, { recursive: true });
 process.env.SMARTCUBE_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'smartcube-'));
+app.commandLine.appendSwitch('lang', 'en-US'); // the checks expect English on any Windows
 require('../app/main.js');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -97,6 +98,8 @@ async function main() {
   await js(`document.getElementById('mute').click();document.querySelector('#sound-list [name=tick]').click()`); assert.deepEqual(await js('cubeTest.data.sound.off'), ['tick']); await js(`document.getElementById('settings').close()`);
   assert.equal(await js(`document.getElementById('time').textContent`), await js(`document.querySelector('#history b').textContent`));
   await js(`document.getElementById('open-stats').click()`); assert.ok(await js(`document.querySelectorAll('#statistics circle.dot').length===6`)); await js(`document.getElementById('statistics').close()`);
+  // The last layer solved itself and only a U turn was left: that step has no F2L kind
+  assert.deepEqual(await js(`import('./report.js').then((m) => m.algorithmStats([{ raw: "R0 U'100 R'200 U300" }]).map((x) => [x.name, x.n]))`), [['F2L: pair', 1]]);
   { const md = fs.readFileSync(path.join(process.env.SMARTCUBE_DATA, 'solves-analysis.md'), 'utf8'); assert.equal((md.match(/^### \d+ \| /gm) || []).length, 6); assert.equal((md.match(/^raw: /gm) || []).length, 6); }
   await js(`document.querySelector('#history button').click()`); await shot('8-details');
   await js(`document.querySelector('#details button[value=delete]').click()`); await sleep(200);

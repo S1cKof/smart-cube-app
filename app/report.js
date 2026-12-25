@@ -169,7 +169,7 @@ export function solveReport(solve, others) {
 export function algorithmStats(solves) {
   const map = new Map();
   for (const s of solves) for (const x of report(s)?.steps ?? []) {
-    const key = x.stage === 'f2l' ? `F2L: ${t(x.kind)}` : x.stage === 'cross' ? null : x.alg ?? t('{stage}, other', { stage: STAGES[x.stage] });
+    const key = x.stage === 'f2l' ? x.kind && `F2L: ${t(x.kind)}` : x.stage === 'cross' ? null : x.alg ?? t('{stage}, other', { stage: STAGES[x.stage] });
     if (!key) continue;
     if (!map.has(key)) map.set(key, []);
     map.get(key).push(x);
