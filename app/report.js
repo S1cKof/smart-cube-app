@@ -55,7 +55,7 @@ function timeline(r, total) {
 const facts = (rows) => el('dl', { className: 'facts' }, ...rows.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }))));
 
 /** Place among all solves: 1 is the best */
-export const placeOf = (solve, all) => 1 + all.filter((s) => s !== solve && s.time < solve.time).length;
+export const placeOf = (solve, all) => 1 + all.filter((s) => s !== solve && !s.dnf && s.time < solve.time).length;
 
 /** Thin stage bar for the list. Its length is the time relative to the longest solve */
 export function miniBar(solve, longest) {
@@ -122,11 +122,12 @@ function badges(solves) {
     el('div', {}, el('b', { textContent: title }), el('small', { textContent: ok ? t('Earned') : text })))));
 }
 
+let spoilerOpen = false; // until the app is closed
 /** Detailed breakdown of one solve. others - the solves to compare with */
-export function solveReport(solve, others) {
+export function solveReport(solve, others, extra = null) {
   let r = null;
   try { r = report(solve); } catch (e) { console.warn(e); }
-  if (!r) return [el('p', { className: 'note', textContent: t('Move times were not saved for this solve, so there is no breakdown.') })];
+  if (!r) return [el('p', { className: 'note', textContent: t('Move times were not saved for this solve, so there is no breakdown.') }), extra].filter(Boolean);
   const usual = Object.fromEntries(stageAverages(others).map((s) => [s.id, s]));
   const avg = mean(others.map((s) => s.time));
   const body = el('tbody');
@@ -160,8 +161,9 @@ export function solveReport(solve, others) {
     timeline(r, solve.time),
     el('p', { className: 'note', textContent: t('Pale: pauses longer than {x} s, bright: turns.', { x: PAUSE_MS / 1000 }) + (longest?.think ? t(' You thought the longest here: {step}, {x}.', { step: longest.name.toLowerCase(), x: fmt(longest.think) }) : '') }),
     lost ? el('p', { className: 'note worse', textContent: t('Some moves were lost over the link, the breakdown may be inaccurate.') }) : null,
+    el('details', { className: 'spoiler', open: spoilerOpen, ontoggle: (e) => { spoilerOpen = e.target.open; } }, el('summary', { textContent: t('All moves by stage') }),
     el('table', { className: 'report' }, el('thead', {}, cols), body),
-    el('p', { className: 'note', textContent: t('Moves are written with {up} on top and {front} in front. Last layer algorithms are shown from the side they are done from.', { up: FACE_COLOR[r.up], front: FACE_COLOR[r.front] }) }),
+    el('p', { className: 'note', textContent: t('Moves are written with {up} on top and {front} in front. Last layer algorithms are shown from the side they are done from.', { up: FACE_COLOR[r.up], front: FACE_COLOR[r.front] }) }), extra),
   ].filter(Boolean);
 }
 

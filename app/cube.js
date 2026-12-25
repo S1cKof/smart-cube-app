@@ -135,9 +135,12 @@ export class OrderGuesser {
   find(test) { return this.variants.find((v) => test(v.state)); }
 }
 
-/** WCA average: without the best and the worst solve. */
+/** WCA average: drops 5% of the best and of the worst solves, rounded up: 1 of 5 and of 12, 5 of 100. A DNF is Infinity */
 export function averageOf(times, n) {
   if (times.length < n) return null;
-  const s = times.slice(-n).sort((a, b) => a - b).slice(1, -1);
+  const trim = Math.ceil(n * 0.05), s = times.slice(-n).sort((a, b) => a - b).slice(trim, -trim);
   return s.reduce((a, b) => a + b, 0) / s.length;
 }
+
+/** Time for rankings and averages: a DNF is worse than any time */
+export const official = (solve) => (solve.dnf ? Infinity : solve.time);

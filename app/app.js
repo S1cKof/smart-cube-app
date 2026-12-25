@@ -1,5 +1,5 @@
 import { connectGanCube, cubeTimestampLinearFit, now } from './vendor/gan-web-bluetooth.js';
-import { FACES, SOLVED, apply, parse, pushMerged, findMoves, OrderGuesser, randomScramble, ScrambleTracker, averageOf } from './cube.js';
+import { FACES, SOLVED, apply, parse, pushMerged, findMoves, OrderGuesser, randomScramble, ScrambleTracker, averageOf, official } from './cube.js';
 import { CubeView } from './view3d.js';
 import { LinkMonitor, serialize } from './link.js';
 import { log, watch } from './log.js';
@@ -7,8 +7,9 @@ import { pack, progress } from './steps.js';
 import { Sounds, SOUNDS } from './sound.js';
 import { solveReport, statsPage, verdict, placeOf, miniBar, tpsPair } from './report.js';
 import { analysisFile } from './export.js';
+import { byPeriod } from './periods.js';
 import { t, lang, setLang, locale, put, localize } from './i18n.js';
-import { el, fmt, movesText, mean, hideTip, medal, confetti } from './ui.js';
+import { el, fmt, movesText, solvesText, mean, hideTip, medal, confetti } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 const MAC_RE = /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i;
@@ -38,7 +39,7 @@ let run = null;           // { from, states, moves, startedAt, scramble }
 
 const hint = (text, values) => put($('hint'), text, values);
 
-function setPhase(next) { phase = next; document.body.dataset.phase = next; view.idle = next === 'off' && !conn; render(); }
+function setPhase(next) { phase = next; document.body.dataset.phase = next; view.idle = next === 'off' && !conn; renderWelcome(); render(); }
 
 function render() {
   const box = $('scramble');
@@ -67,56 +68,102 @@ function render() {
   hint('White on top, green in front. Do the scramble on the cube.');
 }
 
-const HISTORY_LIMIT = 200;
+const PERIODS = { today: 'Today', yesterday: 'Yesterday', week: 'This week', 'last-week': 'Last week' };
+const opened = new Map(); // period -> open or not, if the person has touched it
+
 function renderStats() {
-  const times = data.solves.map((s) => s.time);
-  const ranked = [...data.solves].sort((a, b) => a.time - b.time);
-  const longest = Math.max(...times);
+  const valid = data.solves.filter((s) => !s.dnf), times = data.solves.map(official);
+  const top = [...valid].sort((a, b) => a.time - b.time).slice(0, 3);
+  const longest = Math.max(...data.solves.map((s) => s.time));
   $('pad-ao5').textContent = fmt(averageOf(times, 5));
-  $('pad-best').textContent = fmt(ranked[0]?.time);
+  $('pad-best').textContent = fmt(top[0]?.time);
   $('podium').replaceChildren(...[2, 1, 3].map((place) => {
-    const s = ranked[place - 1];
+    const s = top[place - 1];
     const b = el('button', { className: `p${place}${s ? '' : ' none'}`, disabled: !s, title: s ? t('{date}, open the breakdown', { date: new Date(s.date).toLocaleString(locale()) }) : '' },
       medal(place, place === 1 ? 46 : 36), el('span', { className: 'block', textContent: s ? fmt(s.time) : '-' }));
     if (s) b.onclick = () => showDetails(s);
     return b;
   }));
-  const rows = [['ao5', averageOf(times, 5)], ['ao12', averageOf(times, 12)], [t('Mean'), mean(times)], [t('Worst'), times.length ? longest : null]];
-  $('stats').replaceChildren(...rows.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: fmt(v) }))));
+  const speed = mean(valid.filter((s) => s.time > 0).map((s) => s.turns / (s.time / 1000)));
+  const rows = [times.length >= 5 && ['ao5', fmt(averageOf(times, 5))], times.length >= 100 && ['ao100', fmt(averageOf(times, 100))], speed !== null && ['TPS', speed.toFixed(1)]].filter(Boolean);
+  $('stats').hidden = !rows.length;
+  $('stats').replaceChildren(...rows.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }))));
   $('count').textContent = times.length || '';
-  const items = data.solves.map((s, i) => [s, i]).slice(-HISTORY_LIMIT).map(([s, i]) => {
-    const place = ranked.indexOf(s) + 1;
-    const b = el('button', {}, place <= 3 ? medal(place, 22) : el('span', { className: 'no', textContent: i + 1 }), el('b', { textContent: fmt(s.time) }),
-      el('span', {}, miniBar(s, longest), el('span', { className: 'meta', textContent: `${movesText(s.turns)}, ${tpsPair([s])} TPS` })));
+
+  const item = ([s, i]) => {
+    const place = top.indexOf(s) + 1;
+    const b = el('button', {}, place ? medal(place, 22) : el('span', { className: 'no', textContent: i + 1 }), el('b', { textContent: timeText(s) }),
+      el('span', {}, miniBar(s, longest), el('span', { className: 'meta', textContent: s.raw || !s.dnf ? `${movesText(s.turns)}, ${tpsPair([s])} TPS` : t('Not finished') })));
     b.onclick = () => showDetails(s);
     b.onkeydown = (e) => { if (e.code === 'Space') e.stopPropagation(); };
     return el('li', { className: place === 1 ? 'best' : '' }, b);
-  }).reverse();
-  if (data.solves.length > HISTORY_LIMIT) items.push(el('li', { className: 'empty', textContent: t('The last {n} are shown. The rest are on the chart in Statistics.', { n: HISTORY_LIMIT }) }));
-  $('history').replaceChildren(...(items.length ? items : [el('li', { className: 'empty', textContent: t('Your solves will appear here.') })]));
+  };
+  const groups = byPeriod(data.solves).map((g, n) => {
+    const done = g.solves.filter(([s]) => !s.dnf).map(([s]) => s.time);
+    const title = PERIODS[g.id] ? t(PERIODS[g.id]) : new Date(`${g.id}-01T00:00`).toLocaleDateString(locale(), { month: 'long', year: 'numeric' });
+    const list = el('ol');
+    const box = el('details', { className: 'period', open: opened.get(g.id) ?? (n === 0 || g.id in PERIODS) },
+      el('summary', {}, el('span', { className: 'name', textContent: title }), el('span', { className: 'meta', textContent: `${solvesText(g.solves.length)}${done.length ? `, ${t('average {a}, best {b}', { a: fmt(mean(done)), b: fmt(Math.min(...done)) })}` : ''}` })), list);
+    // Closed groups are filled when opened, so a long history costs nothing
+    const fill = () => { if (box.open && !list.childElementCount) list.append(...g.solves.map(item)); };
+    box.firstChild.onclick = () => opened.set(g.id, !box.open);
+    box.firstChild.onkeydown = (e) => { if (e.code === 'Space') e.stopPropagation(); };
+    box.ontoggle = fill;
+    fill();
+    return box;
+  });
+  $('history').replaceChildren(...(groups.length ? groups : [el('p', { className: 'empty', textContent: t('Your solves will appear here.') })]));
 }
+
+/** 12.34, 14.34+ with a two second penalty, DNF */
+const timeText = (s) => (s.dnf ? 'DNF' : fmt(s.time) + (s.penalty ? '+' : ''));
 
 const others = (s) => data.solves.filter((x) => x !== s);
 
 function showDetails(s) {
+  const place = s.dnf ? 9 : placeOf(s, data.solves), d = $('details');
   $('details-body').replaceChildren(
-    el('div', { className: 'big' }, placeOf(s, data.solves) <= 3 ? medal(placeOf(s, data.solves), 44) : null, el('h2', { textContent: fmt(s.time) })),
+    el('div', { className: 'big' }, place <= 3 ? medal(place, 44) : null, el('h2', { textContent: timeText(s) })),
     el('p', { textContent: t('Solve {n}, {date}', { n: data.solves.indexOf(s) + 1, date: new Date(s.date).toLocaleString(locale()) }) }),
-    ...solveReport(s, others(s)),
-    el('h3', { textContent: t('Scramble') }), el('p', { textContent: s.scramble || t('no scramble') }),
+    ...solveReport(s, others(s), el('div', {}, el('h3', { textContent: t('Scramble') }), el('p', { className: 'moves', textContent: s.scramble || t('no scramble') }))),
   );
-  const d = $('details');
   d.returnValue = '';
-  d.onclose = () => {
-    hideTip();
-    if (d.returnValue !== 'delete') return;
-    data.solves = others(s);
-    save(); saveAnalysis(); renderStats(); showResult(null);
-    if ($('statistics').open) renderStatistics();
-  };
-  d.showModal();
+  d.onclose = () => { hideTip(); if (d.returnValue === 'delete') remove(s); };
+  if (!d.open) d.showModal();
   d.scrollTop = 0;
 }
+
+function refresh() {
+  save(); saveAnalysis(); renderStats();
+  if ($('statistics').open) renderStatistics();
+}
+
+function remove(s) {
+  const at = data.solves.indexOf(s);
+  if (at < 0) return;
+  data.solves = others(s);
+  if (shown === s) showResult(null);
+  refresh();
+  toast('Solve deleted', 'Undo', () => {
+    data.solves = [...data.solves.slice(0, at), s, ...data.solves.slice(at)];
+    refresh();
+  });
+}
+
+let toastTimer = 0;
+/** A line at the bottom with one action. It lives inside the open dialog, otherwise the dialog would cover it */
+function toast(text, action, run) {
+  const box = $('toast'), [label, button] = box.children;
+  clearTimeout(toastTimer);
+  (document.querySelector('dialog[open]') || document.body).append(box);
+  label.textContent = t(text);
+  button.hidden = !action;
+  button.textContent = action ? t(action) : '';
+  button.onclick = () => { box.hidden = true; run(); };
+  box.hidden = false;
+  toastTimer = setTimeout(() => { box.hidden = true; }, 8000);
+}
+document.querySelectorAll('dialog').forEach((d) => d.addEventListener('close', () => { if (d.contains($('toast'))) document.body.append($('toast')); }));
 
 function renderStatistics() { $('statistics-body').replaceChildren(...statsPage(data.solves, showDetails, renderStatistics)); }
 
@@ -364,6 +411,43 @@ function onEvent(e) {
   else if (e.type === 'DISCONNECT') onDisconnect();
 }
 
+// ---------- screen without a cube ----------
+
+// From the list in vendor/gan-web-bluetooth.js. Only the first one was checked on a real cube
+const MODELS = ['GAN356 i 3', 'GAN356 i Carry', 'GAN356 i Carry S', 'GAN356 i Carry 2', 'GAN12 ui', 'GAN12 ui FreePlay', 'GAN12 ui Maglev', 'GAN14 ui FreePlay', 'GAN Mini ui FreePlay', 'Monster Go 3Ai'];
+let bluetooth = true;     // is there a working adapter
+let failed = null;        // name of the cube that was found but did not connect
+async function checkBluetooth(known) {
+  try { bluetooth = known ?? (await navigator.bluetooth?.getAvailability?.()) !== false; } catch { bluetooth = true; }
+  renderWelcome();
+}
+navigator.bluetooth?.addEventListener?.('availabilitychanged', (e) => checkBluetooth(e.value));
+
+function renderWelcome() {
+  // If the link drops during a scramble or a solve the screen stays: the app continues from the same place
+  const off = !conn && phase === 'off';
+  document.body.classList.toggle('offline', off);
+  if (!off) return;
+  const name = data.cube?.name || t('Device');
+  const kind = !bluetooth ? 'bluetooth' : failed && !requesting ? 'failed' : picked && requesting ? 'connecting' : wanted ? 'search' : data.cube ? 'known' : 'never';
+  const [title, text] = {
+    bluetooth: ['Bluetooth is off', 'Turn it on in Windows settings. If the computer has no Bluetooth, a USB adapter will do.'],
+    failed: ['{name} was found but did not connect', 'Turn a face and try again. The cube app on your phone must be closed.'],
+    connecting: ['Connecting to {name}', 'This takes a few seconds.'],
+    search: data.cube && wanted === 'auto' ? ['Looking for {name}', 'Turn any face to wake it up. It will connect by itself.'] : ['Looking for a cube', 'Turn any face to wake it up.'],
+    known: ['Cube not connected', 'Turn a face of {name} and press the button.'],
+    never: ['Cube not connected', 'Connect a smart cube to get scrambles, times and a breakdown of every solve.'],
+  }[kind];
+  const values = { name: kind === 'failed' ? failed : kind === 'connecting' ? picked.name || t('Device') : name };
+  $('welcome').dataset.kind = kind;
+  put($('welcome-title'), title, values);
+  put($('welcome-text'), text, values);
+  put($('welcome-connect'), kind === 'search' && wanted === 'auto' ? 'Another cube' : 'Connect');
+  $('welcome-connect').disabled = kind === 'connecting';
+  $('models').replaceChildren(...MODELS.map((m, i) => el('li', {}, m, el('small', { textContent: t(i ? 'not checked' : 'checked') }))));
+}
+$('welcome-connect').onclick = () => $('connect').click();
+
 // ---------- connection ----------
 
 let wanted = null;        // null, 'auto' or 'manual'
@@ -371,6 +455,7 @@ let requesting = false;
 let retryTimer = 0;
 
 function status(kind, text, values) {
+  queueMicrotask(renderWelcome);
   $('status').dataset.state = kind;
   put($('status-text'), text, values);
   put($('mini-note'), text, values);
@@ -404,6 +489,7 @@ async function macProvider(device, isFallback) {
 function scan(mode) {
   log('scan', mode);
   wanted = mode;
+  if (mode === 'manual') failed = null;
   clearTimeout(retryTimer);
   if (requesting || conn) return;
   requesting = true;
@@ -426,9 +512,11 @@ window.cubeRequest = async () => {
   requesting = false;
   if (!error) return;
   console.warn(error);
+  checkBluetooth();
   log('connect-error', { error: `${error.name}: ${error.message}`, found: !!picked });
   if (!wanted) return idle();
   if (picked) { // the cube was found but the connection failed
+    failed = picked.name || t('Device');
     const bad = error.name === 'NotFoundError' || /MAC|unsupported/i.test(error.message);
     delete data.macs[picked.id];
     if (bad || wanted === 'manual') {
@@ -451,6 +539,7 @@ function idle() {
 
 function attach(c) {
   conn = c;
+  failed = null;
   wanted = null;
   synced = false;
   lastSerial = -1;
@@ -584,6 +673,7 @@ function changeLanguage(next) {
   renderStats();
   if (shown) showResult(shown, true);
   if (phase === 'scramble') render();
+  renderWelcome();
   document.querySelectorAll('[data-lang]').forEach((b) => { b.ariaPressed = String(b.dataset.lang === next); });
 }
 document.querySelectorAll('[data-lang]').forEach((b) => { b.onclick = () => { data.lang = b.dataset.lang; changeLanguage(data.lang); save(); saveAnalysis(); }; });
@@ -659,6 +749,7 @@ document.body.dataset.phase = phase;
 view.idle = true;
 render();
 // The app used to be in Russian only: whoever already has solves keeps it
+checkBluetooth();
 changeLanguage(data.lang || (data.solves.length || /^(ru|be)/.test(navigator.language) ? 'ru' : 'en'));
 tick();
 if (data.solves.length) saveAnalysis();

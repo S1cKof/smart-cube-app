@@ -3,6 +3,7 @@ import { lang, labels } from './i18n.js';
 export const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k !== null && k !== undefined)); return e; };
 export const fmt = (ms) => {
   if (ms === null || ms === undefined) return '-';
+  if (ms === Infinity) return 'DNF';
   const cs = Math.floor(ms / 10 + 1e-6), m = Math.floor(cs / 6000), s = Math.floor(cs / 100) % 60;
   const tail = String(cs % 100).padStart(2, '0');
   return m ? `${m}:${String(s).padStart(2, '0')}.${tail}` : `${s}.${tail}`;

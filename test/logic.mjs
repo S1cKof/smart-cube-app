@@ -53,4 +53,17 @@ assert.equal(C.findMoves(C.SOLVED, run(C.SOLVED, 'R U F'), 1), null);
   for (let k = 0; k < 60; k++) { const n = 1 + k; const m = C.randomScramble(n).map((x, q) => [x[0] + (q % 2 ? "'" : ''), q * 90]); const z = A.analyseSolve(m); assert.equal(z.steps.reduce((a, x) => a + x.to - x.from, 0), n); assert.equal(z.think + z.exec, m.at(-1)[1]); }
 }
 assert.equal(averageOf([10, 20, 30, 40, 100], 5), 30);
+assert.equal(averageOf(Array.from({ length: 100 }, (_, i) => i + 1), 100), 50.5); // ao100 drops 5 from each side
+assert.equal(averageOf([...Array(94).fill(10), 0, ...Array(5).fill(Infinity)], 100), 10);
+assert.equal(averageOf([10, 20, 30, 40, Infinity], 5), 30); assert.equal(averageOf([10, 20, 30, Infinity, Infinity], 5), Infinity);
+{
+  const { byPeriod, periodOf } = await import('../app/periods.js');
+  const now = new Date(2026, 11, 25, 5, 0); // Friday
+  const at = (...d) => periodOf(new Date(...d), now);
+  assert.deepEqual([at(2026, 11, 25, 0, 1), at(2026, 11, 24, 23, 59), at(2026, 11, 21), at(2026, 11, 20, 23), at(2026, 11, 14), at(2026, 11, 13), at(2026, 10, 2)],
+    ['today', 'yesterday', 'week', 'last-week', 'last-week', '2026-12', '2026-11']);
+  assert.equal(periodOf(new Date(2027, 0, 3), new Date(2027, 0, 4)), 'yesterday'); // Monday: yesterday wins over last week
+  const g = byPeriod([{ date: new Date(2026, 10, 2) }, { date: new Date(2026, 11, 24) }, { date: new Date(2026, 11, 25) }], now);
+  assert.deepEqual(g.map((x) => [x.id, x.solves[0][1]]), [['today', 2], ['yesterday', 1], ['2026-11', 0]]);
+}
 console.log('logic OK');
