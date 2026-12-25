@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src 'self'">
+<title>Smart Cube</title>
+<link rel="stylesheet" href="style.css">
+<script src="vendor/rxjs.umd.min.js"></script>
+<script src="vendor/aes-js.js"></script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <span class="logo" aria-hidden="true"><i style="background:#f4f5f2"></i><i style="background:#ff7a1a"></i><i style="background:#1f62d6"></i><i style="background:#13a24a"></i><i style="background:#ffd21c"></i><i style="background:#d9262e"></i><i style="background:#1f62d6"></i><i style="background:#f4f5f2"></i><i style="background:#13a24a"></i></span>
+  <div id="status" data-state="off"><i></i><span id="status-text" data-t>Cube not connected</span><span id="battery"></span></div>
+  <div id="link" data-level="off" title="The longest gap between packets from the cube, or its reply time at rest" data-t-title>
+    <span class="bars"><i></i><i></i><i></i><i></i></span>
+    <span id="link-text" data-t>No link</span>
+    <canvas id="link-graph" width="160" height="44"></canvas>
+  </div>
+  <div class="actions">
+    <button id="update" hidden data-t>Update</button>
+    <button id="align" hidden title="Hold the cube with white on top and green in front" data-t-title data-t>Align</button>
+    <button id="reset" hidden title="Press if the cube in your hands is solved but the one on the screen is not" data-t-title data-t>Cube is solved</button>
+    <button id="connect" class="primary" data-t>Connect</button>
+    <button id="mini" aria-label="Mini window" title="Mini window on top of the others"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h5"/><rect class="small" x="13" y="13" width="9" height="7" rx="1.5"/><path class="back" d="M12 14.5L7.5 10M7.5 13.5V10H11"/></svg></button>
+  </div>
+</header>
+<main>
+  <section id="stage">
+    <div id="scramble" aria-live="polite"></div>
+    <div id="cube"><canvas></canvas></div>
+    <div class="console">
+      <div class="pad"><small>ao5</small><b id="pad-ao5">-</b></div>
+      <div id="time">0.00</div>
+      <div class="pad"><small data-t>Record</small><b id="pad-best">-</b></div>
+    </div>
+    <p id="hint"></p>
+    <p id="mini-note"></p>
+    <div id="breakdown"></div>
+  </section>
+  <aside>
+    <div id="podium"></div>
+    <dl id="stats"></dl>
+    <div class="list-head"><h2><bdi data-t>Your solves</bdi> <span id="count"></span></h2><div>
+      <button id="open-settings" aria-label="Settings" title="Settings" data-t-title><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h9.5M18.5 7H21M3 17h2.5M11.5 17H21"/><circle cx="15.5" cy="7" r="2.8"/><circle cx="8.5" cy="17" r="2.8"/></svg></button>
+      <button id="open-stats" data-t>Statistics</button>
+    </div></div>
+    <ol id="history"></ol>
+  </aside>
+</main>
+<dialog id="picker">
+  <h2 data-t>Looking for a cube</h2>
+  <p data-t>Turn any face to wake the cube up. Close the cube app on your phone: the cube keeps only one connection.</p>
+  <h3 data-t>Cubes</h3>
+  <ul id="cubes"></ul>
+  <h3><bdi data-t>Other devices nearby</bdi> <span id="others-count"></span></h3>
+  <ul id="others"></ul>
+  <p id="picker-error" class="error"></p>
+  <form method="dialog"><button data-t>Cancel</button></form>
+</dialog>
+<dialog id="mac">
+  <h2 data-t>The MAC address of the cube is needed</h2>
+  <p data-t>Windows did not report the address, and the cube data cannot be decrypted without it. The address is in the cube app on your phone, in the cube details.</p>
+  <form method="dialog">
+    <input id="mac-input" placeholder="AB:12:34:56:78:9A" pattern="([0-9A-Fa-f]{2}[:\-]){5}[0-9A-Fa-f]{2}" required>
+    <button value="ok" class="primary" data-t>Connect</button>
+    <button value="" formnovalidate data-t>Cancel</button>
+  </form>
+</dialog>
+<dialog id="settings">
+  <h2 data-t>Settings</h2>
+  <div class="language"><bdi data-t>Language</bdi><button type="button" data-lang="en" lang="en">English</button><button type="button" data-lang="ru" lang="ru">Русский</button></div>
+  <h3 data-t>Sound</h3>
+  <label class="volume"><bdi data-t>Volume</bdi> <input type="range" id="volume" min="0" max="100" step="5"><output id="volume-text"></output></label>
+  <label><input type="checkbox" id="mute"> <bdi data-t>Mute</bdi></label>
+  <ul id="sound-list"></ul>
+  <form method="dialog"><button autofocus data-t>Close</button></form>
+</dialog>
+<dialog id="statistics">
+  <form method="dialog" class="dialog-head"><h2 data-t>Statistics</h2><button autofocus data-t>Close</button></form>
+  <div id="statistics-body"></div>
+</dialog>
+<dialog id="details">
+  <div id="details-body"></div>
+  <form method="dialog"><button value="delete" class="danger" data-t>Delete solve</button><button value="" autofocus data-t>Close</button></form>
+</dialog>
+</body>
+</html>

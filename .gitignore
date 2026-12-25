@@ -1,0 +1,6 @@
+dist/
+test/out/
+*.lnk
+*.log
+*.json.gz
+node_modules/

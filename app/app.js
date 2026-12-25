@@ -1,0 +1,666 @@
+import { connectGanCube, cubeTimestampLinearFit, now } from './vendor/gan-web-bluetooth.js';
+import { FACES, SOLVED, apply, parse, pushMerged, findMoves, OrderGuesser, randomScramble, ScrambleTracker, averageOf } from './cube.js';
+import { CubeView } from './view3d.js';
+import { LinkMonitor, serialize } from './link.js';
+import { log, watch } from './log.js';
+import { pack, progress } from './steps.js';
+import { Sounds, SOUNDS } from './sound.js';
+import { solveReport, statsPage, verdict, placeOf, miniBar, tpsPair } from './report.js';
+import { analysisFile } from './export.js';
+import { t, lang, setLang, locale, put, localize } from './i18n.js';
+import { el, fmt, movesText, mean, hideTip, medal, confetti } from './ui.js';
+
+const $ = (id) => document.getElementById(id);
+const MAC_RE = /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i;
+
+const data = { solves: [], cube: null, macs: {}, ...(await window.host.load()) };
+const save = () => window.host.save(data).catch((e) => hint('Could not save the solves: {error}', { error: e.message }));
+
+const sounds = new Sounds(data.sound);
+
+const view = new CubeView(document.querySelector('#cube canvas'));
+
+let conn = null;
+let state = SOLVED;       // the real state, everything is shown and computed from it
+let cubeState = null;     // what the cube itself believes: may differ if it mixed up the order of moves
+const guesser = new OrderGuesser();
+let moveNo = 0;
+let fixTimer = 0;
+let synced = false;       // the state has been received from the cube
+let lastSerial = -1;
+let lastMoveAt = 0;
+let syncTimer = 0;
+let phase = 'off';        // off, unsolved, scramble, ready, run
+let tracker = null;
+let run = null;           // { from, states, moves, startedAt, scramble }
+
+// ---------- rendering ----------
+
+const hint = (text, values) => put($('hint'), text, values);
+
+function setPhase(next) { phase = next; document.body.dataset.phase = next; view.idle = next === 'off' && !conn; render(); }
+
+function render() {
+  const box = $('scramble');
+  if (phase !== 'scramble') {
+    box.replaceChildren();
+    if (phase === 'ready' && tracker) box.append(...tracker.moves.map((m) => el('span', { className: 'done', textContent: m })));
+    hint({
+      off: 'Connect a cube and it will appear on the screen.',
+      unsolved: 'Solve the cube to get a scramble. Space starts the timer from the current state. If the cube in your hands is already solved, press “Cube is solved”.',
+      ready: 'The timer starts with the first turn.',
+      run: 'Esc cancels the solve.',
+    }[phase]);
+    return;
+  }
+  const { undo, done, half } = tracker;
+  const spans = tracker.moves.map((m, i) => el('span', {
+    textContent: i === done && half ? m[0] : m,
+    className: i < done ? 'done' : i === done && !undo.length ? 'next' : '',
+  }));
+  if (undo.length > 6 || tracker.off) {
+    box.replaceChildren(el('span', { className: 'label', textContent: t('The scramble went off track. Solve the cube to start over.') }));
+  } else {
+    if (undo.length) spans.splice(done, 0, el('span', { className: 'label', textContent: t('undo') }), ...undo.map((m) => el('span', { className: 'undo', textContent: m })));
+    box.replaceChildren(...spans);
+  }
+  hint('White on top, green in front. Do the scramble on the cube.');
+}
+
+const HISTORY_LIMIT = 200;
+function renderStats() {
+  const times = data.solves.map((s) => s.time);
+  const ranked = [...data.solves].sort((a, b) => a.time - b.time);
+  const longest = Math.max(...times);
+  $('pad-ao5').textContent = fmt(averageOf(times, 5));
+  $('pad-best').textContent = fmt(ranked[0]?.time);
+  $('podium').replaceChildren(...[2, 1, 3].map((place) => {
+    const s = ranked[place - 1];
+    const b = el('button', { className: `p${place}${s ? '' : ' none'}`, disabled: !s, title: s ? t('{date}, open the breakdown', { date: new Date(s.date).toLocaleString(locale()) }) : '' },
+      medal(place, place === 1 ? 46 : 36), el('span', { className: 'block', textContent: s ? fmt(s.time) : '-' }));
+    if (s) b.onclick = () => showDetails(s);
+    return b;
+  }));
+  const rows = [['ao5', averageOf(times, 5)], ['ao12', averageOf(times, 12)], [t('Mean'), mean(times)], [t('Worst'), times.length ? longest : null]];
+  $('stats').replaceChildren(...rows.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: fmt(v) }))));
+  $('count').textContent = times.length || '';
+  const items = data.solves.map((s, i) => [s, i]).slice(-HISTORY_LIMIT).map(([s, i]) => {
+    const place = ranked.indexOf(s) + 1;
+    const b = el('button', {}, place <= 3 ? medal(place, 22) : el('span', { className: 'no', textContent: i + 1 }), el('b', { textContent: fmt(s.time) }),
+      el('span', {}, miniBar(s, longest), el('span', { className: 'meta', textContent: `${movesText(s.turns)}, ${tpsPair([s])} TPS` })));
+    b.onclick = () => showDetails(s);
+    b.onkeydown = (e) => { if (e.code === 'Space') e.stopPropagation(); };
+    return el('li', { className: place === 1 ? 'best' : '' }, b);
+  }).reverse();
+  if (data.solves.length > HISTORY_LIMIT) items.push(el('li', { className: 'empty', textContent: t('The last {n} are shown. The rest are on the chart in Statistics.', { n: HISTORY_LIMIT }) }));
+  $('history').replaceChildren(...(items.length ? items : [el('li', { className: 'empty', textContent: t('Your solves will appear here.') })]));
+}
+
+const others = (s) => data.solves.filter((x) => x !== s);
+
+function showDetails(s) {
+  $('details-body').replaceChildren(
+    el('div', { className: 'big' }, placeOf(s, data.solves) <= 3 ? medal(placeOf(s, data.solves), 44) : null, el('h2', { textContent: fmt(s.time) })),
+    el('p', { textContent: t('Solve {n}, {date}', { n: data.solves.indexOf(s) + 1, date: new Date(s.date).toLocaleString(locale()) }) }),
+    ...solveReport(s, others(s)),
+    el('h3', { textContent: t('Scramble') }), el('p', { textContent: s.scramble || t('no scramble') }),
+  );
+  const d = $('details');
+  d.returnValue = '';
+  d.onclose = () => {
+    hideTip();
+    if (d.returnValue !== 'delete') return;
+    data.solves = others(s);
+    save(); saveAnalysis(); renderStats(); showResult(null);
+    if ($('statistics').open) renderStatistics();
+  };
+  d.showModal();
+  d.scrollTop = 0;
+}
+
+function renderStatistics() { $('statistics-body').replaceChildren(...statsPage(data.solves, showDetails, renderStatistics)); }
+
+let shown = null;
+/** Breakdown of the solve that has just ended. Goes away with the first scramble move */
+function showResult(solve, quiet = false) {
+  shown = solve;
+  document.body.classList.toggle('result', !!solve);
+  const v = solve && verdict(solve, others(solve));
+  document.body.classList.toggle('record', !!v?.record);
+  $('breakdown').replaceChildren(...(solve ? [v.node, ...solveReport(solve, others(solve))] : []));
+  if (v?.record && !quiet) confetti();
+  $('breakdown').scrollTop = 0;
+  return v;
+}
+
+function saveAnalysis() {
+  let text;
+  try { text = analysisFile(data.solves); } catch (e) { console.warn(e); return; }
+  window.host.saveAnalysis(text).catch((e) => console.warn(e));
+}
+
+// ---------- solve ----------
+
+function newRound() {
+  run = null;
+  guesser.clear();
+  if (!conn || !synced) { tracker = null; return setPhase('off'); }
+  if (state !== SOLVED) { tracker = null; return setPhase('unsolved'); }
+  tracker = new ScrambleTracker(randomScramble());
+  setPhase('scramble');
+}
+
+function arm() {
+  guesser.clear();
+  run = { from: state, scramble: tracker ? tracker.moves.join(' ') : '' };
+  $('time').textContent = '0.00';
+  showResult(null);
+  setPhase('ready');
+  sounds.play('ready');
+}
+
+/** Time of each move since the first one, ms. The cube clock is more precise than Bluetooth delivery time. */
+function moveTimes(moves) {
+  const local = [];
+  moves.forEach((m, i) => local.push(m.localTimestamp ?? (i ? local[i - 1] : moves.find((x) => x.localTimestamp != null)?.localTimestamp ?? 0)));
+  const rel = local.map((t) => Math.max(0, t - local[0]));
+  if (moves.length < 8) return rel;
+  const fit = cubeTimestampLinearFit(moves.map((m) => ({ ...m }))).map((m) => m.cubeTimestamp);
+  const sane = fit.every((t, i) => Number.isFinite(t) && (i === 0 || t >= fit[i - 1])) && Math.abs(fit.at(-1) - rel.at(-1)) < 1500;
+  return sane ? fit : rel;
+}
+
+function finish() {
+  const times = [0, ...moveTimes(run.moves)];
+  const solution = run.moves.reduce((l, m) => pushMerged(l, m.move), []);
+  const solve = {
+    date: new Date().toISOString(), time: times.at(-1), turns: solution.length, scramble: run.scramble, solution: solution.join(' '),
+    raw: pack(run.moves.map((m, i) => [m.move, times[i + 1]])), notes: [...new Set(run.notes)],
+  };
+  data.solves.push(solve);
+  save();
+  $('time').textContent = fmt(solve.time);
+  saveAnalysis();
+  const v = showResult(solve);
+  const rest = data.solves.length - 1;
+  sounds.play(v.record ? 'record' : rest > 2 && v.place <= 3 ? 'medal' : 'finish');
+  if (v.earned.length) sounds.play('badge', { delay: v.record ? 1.6 : 0.9 });
+  renderStats();
+  newRound();
+}
+
+function tick() {
+  if (phase === 'run') $('time').textContent = fmt(now() - run.startedAt);
+  requestAnimationFrame(tick);
+}
+
+// ---------- cube events ----------
+
+function onMove(e) {
+  const move = parse(e.move)[0];
+  if (synced) {
+    const step = (e.serial - lastSerial) & 255;
+    // The cube repeats past moves in each packet. This one was already counted when the state was synced
+    if (step === 0 || step > 127) { log('skip-old', `${move}#${e.serial}`); return; }
+    if (step > 1) { log('gap', { from: lastSerial, to: e.serial }); needSync = true; resync(); }
+  }
+  lastSerial = e.serial;
+  lastMoveAt = now();
+  guesser.push(state, move, ++moveNo, e.cubeTimestamp);
+  cubeState = apply(cubeState ?? state, move);
+  state = apply(state, move);
+  view.turn(move, state);
+  // After a pause, check the state with the cube in case moves were lost
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => conn?.sendCubeCommand({ type: 'REQUEST_FACELETS' }).catch(() => {}), 1500);
+  if (!synced) return;
+
+  if (phase === 'ready') {
+    Object.assign(run, { states: [run.from], moves: [], notes: [], level: progress(run.from), firstNo: moveNo, startedAt: e.localTimestamp ?? now() });
+    setPhase('run');
+  }
+  if (phase === 'run') {
+    run.moves.push({ face: e.face, direction: e.direction, move, localTimestamp: e.localTimestamp, cubeTimestamp: e.cubeTimestamp });
+    run.states.push(state);
+    if (state !== SOLVED) reorder((s) => s === SOLVED);
+    if (state === SOLVED) finish();
+    else if (progress(state) > run.level) { run.level = progress(state); sounds.play('stage'); }
+  } else if (phase === 'scramble') {
+    showResult(null);
+    const before = { done: tracker.done, bad: tracker.undo.length > 0 || tracker.off };
+    tracker.onMove(move, state);
+    if (tracker.undo.length && reorder((s) => tracker.states.includes(s))) tracker.locate(state);
+    if (!before.bad && (tracker.undo.length || tracker.off)) sounds.play('wrong');
+    else if (tracker.done > before.done && !tracker.complete) sounds.play('tick');
+    if (tracker.complete) arm();
+    else if (state === SOLVED && tracker.done === 0) newRound();
+    else render();
+  } else if (phase === 'unsolved') {
+    if (state !== SOLVED) reorder((s) => s === SOLVED);
+    if (state === SOLVED) newRound();
+  }
+  scheduleFix();
+}
+
+/** If everything adds up with swapped moves, the cube mixed up their order */
+function reorder(test) {
+  const v = guesser.find(test);
+  if (!v) return false;
+  log('reordered', { swaps: v.swaps.map((n) => moveNo - n), phase });
+  if (phase === 'run') {
+    run.notes.push('reordered');
+    for (const no of v.swaps) {
+      const i = no - run.firstNo, a = run.moves[i - 1], b = run.moves[i];
+      const turn = ({ move, face, direction }) => ({ move, face, direction });
+      [run.moves[i - 1], run.moves[i]] = [{ ...a, ...turn(b) }, { ...b, ...turn(a) }];
+    }
+    run.states = run.moves.reduce((l, m) => [...l, apply(l.at(-1), m.move)], [run.from]);
+  }
+  state = v.state;
+  view.set(state);
+  guesser.clear();
+  return true;
+}
+
+/** The cube is solved but believes otherwise: fix its memory while nobody turns it */
+function scheduleFix() {
+  clearTimeout(fixTimer);
+  if (state !== SOLVED || cubeState === SOLVED) return;
+  fixTimer = setTimeout(async () => {
+    log('fix-cube');
+    try {
+      await conn?.sendCubeCommand({ type: 'REQUEST_RESET' });
+      await conn?.sendCubeCommand({ type: 'REQUEST_FACELETS' });
+    } catch (e) { console.warn(e); }
+  }, 1000);
+}
+
+/** More moves were lost than the cube repeats: ask for the state until the move number matches */
+let needSync = false;
+let resyncTimer = 0;
+function resync() {
+  clearTimeout(resyncTimer);
+  if (!conn || !needSync) return;
+  conn.sendCubeCommand({ type: 'REQUEST_FACELETS' }).catch(() => {});
+  resyncTimer = setTimeout(resync, 400);
+}
+
+function onFacelets(e) {
+  const ahead = (e.serial - lastSerial) & 255;
+  // Matches the cube memory or the real state (after its memory was fixed)
+  if (synced && ahead === 0 && (e.facelets === cubeState || e.facelets === state)) { cubeState = e.facelets; needSync = false; return; }
+  // Gen2 packets come in order: if the number jumped ahead, moves were lost and can be computed
+  if (synced && !needSync && !conn.driver.moveBuffer && ahead > 0 && ahead < 5) {
+    const lost = findMoves(cubeState, e.facelets, ahead);
+    if (lost) {
+      if (phase === 'run') run.notes.push('recovered');
+      log('recovered', { moves: lost.join(' '), serial: e.serial });
+      const t = now();
+      lost.forEach((move, i) => onMove({
+        move, face: FACES.indexOf(move[0]), direction: move[1] ? 1 : 0, serial: (lastSerial + 1) & 255,
+        localTimestamp: i === lost.length - 1 ? t : null, cubeTimestamp: null,
+      }));
+      return;
+    }
+  }
+  if (synced && e.serial !== lastSerial && now() - lastMoveAt < 1000) return; // some moves are still on the way
+  needSync = false;
+  if (synced && e.facelets !== cubeState) log('fixed', { serial: e.serial, last: lastSerial, phase });
+  lastSerial = e.serial;
+  if (synced && e.facelets === cubeState) return;
+  const first = !synced;
+  synced = true;
+  if (first && greet) { greet = false; sounds.play('connect'); }
+  if (e.facelets !== cubeState) { state = e.facelets; guesser.clear(); } // otherwise the state from before the disconnect is right
+  cubeState = e.facelets;
+  view.set(state);
+  if (first && resume) { resume = false; return resumeRound(); }
+  if (phase === 'scramble') { tracker.locate(state); return tracker.complete ? arm() : render(); }
+  if (first || phase !== 'run') return newRound();
+  // Moves were lost mid-solve: the time is right, the breakdown may be incomplete
+  run.states[run.states.length - 1] = state;
+  run.notes.push('resync');
+  if (state === SOLVED) finish();
+}
+
+/** The link dropped and came back: continue from the same place if possible */
+let resume = false;
+let greet = false;        // no sound yet after connecting
+function resumeRound() {
+  log('resume', { phase, solved: state === SOLVED });
+  if (phase === 'run' && state !== SOLVED) { run.notes.push('reconnect'); run.states[run.states.length - 1] = state; return render(); }
+  if (phase === 'ready' && state === run.from) return render();
+  if (phase === 'scramble') { tracker.locate(state); return tracker.complete ? arm() : render(); }
+  const lost = phase === 'run';
+  newRound();
+  if (lost) hint('The cube was solved while the link was down, so the time is unknown. The solve was not recorded.');
+}
+
+let link = null;
+const LINK_TEXT = ['No reply', 'Weak', 'Fair', 'Good', 'Excellent'];
+
+function renderLink() {
+  const q = link?.quality;
+  $('link').dataset.level = q ? q.level : 'off';
+  $('link-text').textContent = !link ? t('No link') : !q ? t('Measuring') : q.level === 0 ? t(LINK_TEXT[0]) : `${t(LINK_TEXT[q.level])}, ${t('{x} ms', { x: Math.round(q.ms) })}`;
+  document.querySelectorAll('.bars i').forEach((b, i) => b.classList.toggle('lit', !!q && i < q.level));
+  // One bar per probe, a full-height red one means no reply
+  const g = $('link-graph').getContext('2d');
+  g.clearRect(0, 0, 160, 44);
+  link?.samples.forEach((ms, i, all) => {
+    const h = ms === null ? 44 : Math.min(44, Math.max(3, (ms / 450) * 44));
+    g.fillStyle = ms === null || ms > 450 ? '#ff6b60' : ms > 220 ? '#ffd21c' : '#13b455';
+    g.fillRect(160 - (all.length - i) * 4, 44 - h, 3, h);
+  });
+}
+setInterval(renderLink, 150);
+
+function onEvent(e) {
+  if (e.type !== 'DISCONNECT') link?.packet(e.type === 'BATTERY');
+  if (e.type === 'MOVE') { link?.touch(); onMove(e); }
+  else if (e.type === 'FACELETS') onFacelets(e);
+  else if (e.type === 'GYRO') { view.gyro(e.quaternion); $('align').hidden = false; }
+  else if (e.type === 'BATTERY') put($('battery'), 'Battery {n}%', { n: e.batteryLevel });
+  else if (e.type === 'DISCONNECT') onDisconnect();
+}
+
+// ---------- connection ----------
+
+let wanted = null;        // null, 'auto' or 'manual'
+let requesting = false;
+let retryTimer = 0;
+
+function status(kind, text, values) {
+  $('status').dataset.state = kind;
+  put($('status-text'), text, values);
+  put($('mini-note'), text, values);
+  $('status').title = t(text, values);
+}
+
+function askMac() {
+  return new Promise((resolve) => {
+    const d = $('mac');
+    d.returnValue = '';
+    d.onclose = () => resolve(d.returnValue === 'ok' ? $('mac-input').value.trim() : null);
+    d.showModal();
+  });
+}
+
+let picked = null;
+async function macProvider(device, isFallback) {
+  picked = { id: await window.host.pickedId(), name: device.name };
+  log('picked', device.name);
+  $('picker').close();
+  status('wait', 'Connecting to {name}', { name: device.name });
+  if (isFallback) {
+    const mac = await askMac();
+    if (mac) data.macs[picked.id] = mac;
+    return mac;
+  }
+  // On Windows the Electron device id is the MAC address
+  return data.macs[picked.id] || (MAC_RE.test(picked.id) ? picked.id : null);
+}
+
+function scan(mode) {
+  log('scan', mode);
+  wanted = mode;
+  clearTimeout(retryTimer);
+  if (requesting || conn) return;
+  requesting = true;
+  picked = null;
+  if (mode === 'auto') status('wait', 'Waiting for {name}. Turn a face to wake it up', { name: data.cube.name });
+  else status('wait', 'Looking for a cube');
+  put($('connect'), mode === 'auto' ? 'Another cube' : 'Connect');
+  window.host.scan(mode === 'auto' ? data.cube.id : pickId);
+}
+
+// Called from the main process so that Chromium counts it as a user gesture
+window.cubeRequest = async () => {
+  let error = null;
+  try {
+    const c = await connectGanCube(macProvider);
+    data.cube = picked;
+    save();
+    attach(c);
+  } catch (e) { error = e; }
+  requesting = false;
+  if (!error) return;
+  console.warn(error);
+  log('connect-error', { error: `${error.name}: ${error.message}`, found: !!picked });
+  if (!wanted) return idle();
+  if (picked) { // the cube was found but the connection failed
+    const bad = error.name === 'NotFoundError' || /MAC|unsupported/i.test(error.message);
+    delete data.macs[picked.id];
+    if (bad || wanted === 'manual') {
+      wanted = null;
+      status('off', bad ? '{name}: not a smart cube, or this model is not supported' : 'Could not connect to {name}. Turn a face and try again', { name: picked.name || t('Device') });
+      put($('connect'), 'Connect');
+      return;
+    }
+  } else if (error.name !== 'NotFoundError') {
+    $('picker-error').textContent = t('Bluetooth is unavailable. Check that it is turned on in Windows.');
+  }
+  const mode = wanted;
+  retryTimer = setTimeout(() => wanted === mode && scan(mode), error.name === 'NotFoundError' ? 100 : 3000);
+};
+
+function idle() {
+  status('off', 'Cube not connected');
+  put($('connect'), 'Connect');
+}
+
+function attach(c) {
+  conn = c;
+  wanted = null;
+  synced = false;
+  lastSerial = -1;
+  greet = true;
+  view.align();
+  $('picker').close();
+  log('connected', c.deviceName);
+  if (MAC_RE.test(c.deviceMAC)) window.host.fastLink(c.deviceMAC.replaceAll('-', ':'));
+  watch(c);
+  serialize(c);
+  link?.stop();
+  link = new LinkMonitor(c);
+  c.events$.subscribe((e) => conn === c && onEvent(e));
+  status('on', c.deviceName);
+  put($('connect'), 'Disconnect');
+  $('reset').hidden = false;
+  hint('Reading the cube state.');
+  (async () => {
+    // The first requests sometimes get lost, repeat until answered
+    let error = null;
+    for (let i = 0; i < 5 && conn === c && !synced; i++) {
+      try { await c.sendCubeCommand({ type: 'REQUEST_FACELETS' }); error = null; } catch (e) { error = e; }
+      await new Promise((r) => setTimeout(r, 700));
+    }
+    if (conn !== c) return;
+    if (error) throw error;
+    c.sendCubeCommand({ type: 'REQUEST_BATTERY' }).catch(() => {});
+    setTimeout(() => {
+      if (conn !== c || synced) return;
+      hint('The cube is connected but its data cannot be read. The MAC address is probably wrong. Disconnect and connect again.');
+      delete data.macs[picked?.id];
+    }, 2000);
+  })().catch((e) => { console.warn(e); c.disconnect(); });
+}
+
+function onDisconnect(byUser = false) {
+  if (!conn) return;
+  log('disconnect', { byUser, phase });
+  window.host.fastLink(null);
+  if (!byUser) sounds.play('lost');
+  conn = null;
+  needSync = false;
+  clearTimeout(fixTimer);
+  link?.stop();
+  link = null;
+  clearTimeout(syncTimer);
+  put($('battery'), '');
+  $('align').hidden = $('reset').hidden = true;
+  synced = false;
+  resume = !byUser && ['run', 'ready', 'scramble'].includes(phase);
+  if (!resume) newRound(); else hint('The link dropped, reconnecting. Turn a face. Continue from the same place.');
+  idle();
+  if (!byUser && data.cube) scan('auto');
+}
+
+$('connect').onclick = () => {
+  if (conn) { const c = conn; onDisconnect(true); c.disconnect().catch(() => {}); return; }
+  clearDevices();
+  $('picker-error').textContent = '';
+  $('picker').showModal();
+  if (requesting) { wanted = 'manual'; window.host.choose(''); } else scan('manual');
+};
+$('picker').addEventListener('close', () => {
+  if (wanted !== 'manual' || picked) return;
+  wanted = null;
+  clearTimeout(retryTimer);
+  window.host.choose('');
+  idle();
+});
+// ---------- device list ----------
+
+const CUBE_NAME = /^(GAN|MG|AiCube)/i;
+const rows = new Map();   // id -> { button, name }
+let pickId = null;        // the chosen device we are waiting for
+
+function clearDevices() {
+  rows.clear();
+  pickId = null;
+  $('others').replaceChildren();
+  $('others-count').textContent = '';
+  $('cubes').replaceChildren(el('li', { textContent: t('No smart cubes in sight yet') }));
+}
+
+// Buttons are not recreated, so the list does not jump under the cursor
+function showDevice({ id, name }) {
+  // Chromium gives nameless devices a service name with the address
+  const nameless = !name || name.includes(id), label = nameless ? t('Nameless') : name;
+  const old = rows.get(id);
+  if (old && (old.label === label || nameless)) return;
+  old?.item.remove();
+  const button = el('button', {}, el('span', { textContent: label }), el('small', { textContent: id }));
+  button.onclick = () => {
+    pickId = id;
+    rows.forEach((r) => r.item.firstChild.setAttribute('aria-busy', r.item === item));
+    window.host.choose(id);
+  };
+  const item = el('li', {}, button);
+  rows.set(id, { item, label });
+  if (CUBE_NAME.test(label)) {
+    if (!$('cubes').querySelector('button')) $('cubes').replaceChildren();
+    $('cubes').append(item);
+  } else if (nameless) $('others').append(item);
+  else $('others').prepend(item);
+  $('others-count').textContent = $('others').childElementCount || '';
+}
+window.host.onDevices((list) => list.forEach(showDevice));
+
+$('reset').onclick = async () => {
+  log('reset');
+  synced = false;
+  cubeState = null;
+  try {
+    await conn.sendCubeCommand({ type: 'REQUEST_RESET' });
+    await conn.sendCubeCommand({ type: 'REQUEST_FACELETS' });
+  } catch (e) { console.warn(e); hint('The command did not reach the cube. Try again.'); }
+};
+$('align').onclick = () => view.align();
+$('open-stats').onclick = () => { renderStatistics(); $('statistics').showModal(); $('statistics').scrollTop = 0; };
+$('statistics').addEventListener('close', hideTip);
+
+// ---------- language ----------
+
+function changeLanguage(next) {
+  setLang(next);
+  localize();
+  $('status').title = $('status-text').textContent;
+  renderMini();
+  renderUpdate();
+  renderSoundList();
+  renderSound();
+  renderStats();
+  if (shown) showResult(shown, true);
+  if (phase === 'scramble') render();
+  document.querySelectorAll('[data-lang]').forEach((b) => { b.ariaPressed = String(b.dataset.lang === next); });
+}
+document.querySelectorAll('[data-lang]').forEach((b) => { b.onclick = () => { data.lang = b.dataset.lang; changeLanguage(data.lang); save(); saveAnalysis(); }; });
+
+// ---------- mini window ----------
+
+$('mini').onclick = () => window.host.setMini(!document.body.classList.contains('popout'));
+window.host.onMini((on) => {
+  document.body.classList.toggle('popout', on);
+  renderMini();
+  hideTip();
+});
+function renderMini() {
+  const on = document.body.classList.contains('popout');
+  $('mini').ariaLabel = t(on ? 'Back to the large window' : 'Mini window');
+  $('mini').title = t(on ? 'Back to the large window' : 'Mini window on top of the others');
+}
+
+// ---------- update ----------
+
+let update = null;
+function renderUpdate() {
+  if (!update) return;
+  $('update').hidden = false;
+  $('update').title = t(update.manual ? 'Version {version} is out. It has to be downloaded in full, the download page will open' : 'Version {version} is out. The app will restart, your solves are kept', update);
+}
+window.host.onUpdate((info) => { update = info; renderUpdate(); });
+$('update').onclick = async () => {
+  if (phase === 'run') return;
+  const error = await window.host.installUpdate();
+  if (error) hint('The update was not installed, the previous version still works. Check that the app is in a normal folder, not in Program Files.');
+};
+
+// ---------- sound ----------
+
+function renderSound() {
+  const { volume, muted, off } = sounds.settings;
+  $('volume').value = volume * 100;
+  $('volume-text').textContent = `${Math.round(volume * 100)}%`;
+  $('mute').checked = muted;
+  document.querySelectorAll('#sound-list input').forEach((i) => { i.checked = !off.includes(i.name); });
+}
+function changeSound(next) {
+  Object.assign(sounds.settings, next);
+  data.sound = sounds.settings;
+  sounds.apply();
+  renderSound();
+  save();
+}
+const renderSoundList = () => $('sound-list').replaceChildren(...Object.entries(SOUNDS).map(([id, text]) => {
+  const box = el('input', { type: 'checkbox', name: id });
+  box.onchange = () => changeSound({ off: Object.keys(SOUNDS).filter((k) => !$('sound-list').querySelector(`[name=${k}]`).checked) });
+  const listen = el('button', { type: 'button', textContent: t('Play') });
+  listen.onclick = () => sounds.play(id, { force: true });
+  return el('li', {}, el('label', {}, box, text), listen);
+}));
+renderSoundList();
+$('volume').oninput = () => { sounds.settings.volume = $('volume').value / 100; sounds.settings.muted = false; sounds.apply(); renderSound(); };
+$('volume').onchange = () => { changeSound({}); sounds.play('finish', { force: true }); };
+$('mute').onchange = () => changeSound({ muted: $('mute').checked });
+$('open-settings').onclick = () => { renderSound(); $('settings').showModal(); };
+renderSound();
+
+addEventListener('keydown', (e) => {
+  if (document.querySelector('dialog[open]')) return;
+  if (e.code === 'Space' && phase === 'unsolved') { e.preventDefault(); arm(); }
+  else if (e.code === 'Escape' && (phase === 'run' || phase === 'ready')) { $('time').textContent = '0.00'; newRound(); }
+});
+// Space must not press a button that still has focus
+document.querySelectorAll('header button').forEach((b) => b.addEventListener('click', () => b.blur()));
+
+document.body.dataset.phase = phase;
+view.idle = true;
+render();
+// The app used to be in Russian only: whoever already has solves keeps it
+changeLanguage(data.lang || (data.solves.length || /^(ru|be)/.test(navigator.language) ? 'ru' : 'en'));
+tick();
+if (data.solves.length) saveAnalysis();
+window.cubeTest = { sounds, attach, showResult, SOLVED, get state() { return state; }, get phase() { return phase; }, get tracker() { return tracker; }, data };
+if (data.cube) scan('auto'); else idle();

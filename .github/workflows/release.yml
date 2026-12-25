@@ -1,0 +1,21 @@
+name: release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency: release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node test/logic.mjs && node test/insights.mjs && node test/update.cjs
+      - run: node bundle.cjs .
+      - name: Release, unless this version already exists
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          tag="v$(node -p "require('./app/package.json').version")"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" smart-cube-app.json.gz --target "$GITHUB_SHA" --title "$tag" --generate-notes
