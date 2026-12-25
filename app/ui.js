@@ -38,7 +38,7 @@ export const hideTip = () => { tip.hidden = true; };
 const NS = 'http://www.w3.org/2000/svg';
 export const svg = (tag, attrs = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.append(...kids); return e; };
 
-const METAL = { 1: ['#ffc53d', '#d99a12', '#7a4d00'], 2: ['#dbe5e8', '#9fb2b8', '#44565b'], 3: ['#e8a06a', '#b96f3b', '#5e2f10'] };
+export const METAL = { 1: ['#ffc53d', '#d99a12', '#7a4d00'], 2: ['#dbe5e8', '#9fb2b8', '#44565b'], 3: ['#e8a06a', '#b96f3b', '#5e2f10'] };
 const PLACE = labels({ 1: 'First place', 2: 'Second place', 3: 'Third place' });
 /** Medal with a ribbon for places 1-3 */
 export function medal(place, size = 40) {

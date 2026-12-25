@@ -9,14 +9,16 @@ export const SOUNDS = labels({
   badge: 'Achievement earned',
   connect: 'Cube connected',
   lost: 'Cube connection lost',
-  stage: 'During a solve: cross or F2L done',
+  stage: 'During a solve: a stage is done',
   tick: 'Correct scramble move',
+  inspect: 'Inspection: 8 and 12 seconds',
 });
-const DEFAULTS = { volume: 0.6, muted: false, off: ['stage', 'tick'] };
+const FILES = { inspect: 'ready' }; // these reuse the recording of another event
+const DEFAULTS = { volume: 0.6, muted: false, off: ['stage', 'tick'], volumes: {} };
 
 export class Sounds {
   constructor(saved) {
-    this.settings = { ...DEFAULTS, ...saved };
+    this.settings = { ...DEFAULTS, ...saved, volumes: { ...saved?.volumes } };
     this.buffers = {};
     this.played = []; // for the tests
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
@@ -25,7 +27,7 @@ export class Sounds {
     this.apply();
     // Decode ahead of time so that the sound is not late
     this.ready = Promise.all(Object.keys(SOUNDS).map(async (id) => {
-      try { this.buffers[id] = await this.ctx.decodeAudioData(await (await fetch(`sounds/${id}.wav`)).arrayBuffer()); } catch (e) { console.warn(`Sound ${id}`, e); }
+      try { this.buffers[id] = await this.ctx.decodeAudioData(await (await fetch(`sounds/${FILES[id] ?? id}.wav`)).arrayBuffer()); } catch (e) { console.warn(`Sound ${id}`, e); }
     }));
   }
   apply() { this.gain.gain.value = this.settings.muted ? 0 : this.settings.volume ** 2; } // loudness grows evenly to the ear
@@ -37,7 +39,9 @@ export class Sounds {
     if (this.ctx.state === 'suspended') this.ctx.resume();
     const source = this.ctx.createBufferSource();
     source.buffer = this.buffers[id];
-    source.connect(this.gain);
+    const own = this.ctx.createGain();
+    own.gain.value = (this.settings.volumes[id] ?? 1) ** 2;
+    source.connect(own).connect(this.gain);
     source.start(this.ctx.currentTime + delay);
   }
 }

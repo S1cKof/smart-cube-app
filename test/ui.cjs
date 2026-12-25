@@ -1,48 +1,13 @@
 // Run by build.ps1. Replaces Bluetooth with a fake Gen2 cube.
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, dialog, clipboard } = require('electron');
 const fs = require('fs'), path = require('path'), os = require('os'), assert = require('assert/strict');
 const out = path.join(__dirname, 'out'); fs.mkdirSync(out, { recursive: true });
 process.env.SMARTCUBE_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'smartcube-'));
 app.commandLine.appendSwitch('lang', 'en-US'); // the checks expect English on any Windows
 require('../app/main.js');
+const mock = require('./mock.cjs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function mock() {
-  const MAC = 'AB:12:34:56:78:9A', key = [1,2,0x42,0x28,0x31,0x91,0x16,7,0x20,5,0x18,0x54,0x42,0x11,0x12,0x53], iv = [0x11,3,0x32,0x28,0x21,1,0x76,0x27,0x20,0x95,0x78,0x14,0x32,0x12,2,0x43];
-  MAC.split(':').map((x) => parseInt(x, 16)).reverse().forEach((s, i) => { key[i] = (key[i] + s) % 255; iv[i] = (iv[i] + s) % 255; });
-  const cbc = () => new aesjs.ModeOfOperation.cbc(key, iv);
-  const enc = (d) => { d = new Uint8Array(d); d.set(cbc().encrypt(d.subarray(0, 16)), 0); d.set(cbc().encrypt(d.subarray(4, 20)), 4); return d; };
-  const dec = (d) => { d = new Uint8Array(d); d.set(cbc().decrypt(d.subarray(4, 20)), 4); d.set(cbc().decrypt(d.subarray(0, 16)), 0); return d; };
-  const pack = (f) => { const b = Array(160).fill('0'); for (const [at, len, v] of f) [...v.toString(2).padStart(len, '0')].forEach((c, i) => { b[at + i] = c; }); return enc(b.join('').match(/.{8}/g).map((x) => parseInt(x, 2))); };
-  const state = new EventTarget(); state.startNotifications = state.stopNotifications = async () => {};
-  const emit = (bytes) => { state.value = new DataView(bytes.buffer); state.dispatchEvent(new Event('characteristicvaluechanged')); };
-  const id = { cp: [0,1,2,3,4,5,6], co: Array(7).fill(0), ep: [0,1,2,3,4,5,6,7,8,9,10], eo: Array(11).fill(0) };
-  const fr = { cp: [0,5,2,1,7,4,6], co: [1,2,0,2,1,1,0], ep: [1,9,2,3,11,8,6,7,4,5,10], eo: [1,1,0,0,0,1,0,0,0,1,0] };
-  const M = window.mock = { serial: 7, cur: fr, last: 0, solved: id, answer: true };
-  const facelets = () => emit(pack([[0,4,4],[4,8,M.serial], ...M.cur.cp.map((v,i)=>[12+3*i,3,v]), ...M.cur.co.map((v,i)=>[33+2*i,2,v]), ...M.cur.ep.map((v,i)=>[47+4*i,4,v]), ...M.cur.eo.map((v,i)=>[91+i,1,v])]));
-  M.facelets = facelets;
-  const T = { // turns on the cubie level, Kociemba notation
-    U: [[3,0,1,2,4,5,6,7],[],[3,0,1,2,4,5,6,7,8,9,10,11],[]],
-    R: [[4,1,2,0,7,5,6,3],[2,0,0,1,1,0,0,2],[8,1,2,3,11,5,6,7,4,9,10,0],[]],
-    F: [[1,5,2,3,0,4,6,7],[1,2,0,0,2,1,0,0],[0,9,2,3,4,8,6,7,1,5,10,11],[0,1,0,0,0,1,0,0,1,1,0,0]],
-    D: [[0,1,2,3,5,6,7,4],[],[0,1,2,3,5,6,7,4,8,9,10,11],[]],
-    L: [[0,2,6,3,4,1,5,7],[0,1,2,0,0,2,1,0],[0,1,10,3,4,5,9,7,8,2,6,11],[]],
-    B: [[0,1,3,7,4,5,2,6],[0,0,1,2,0,0,2,1],[0,1,2,11,4,5,6,10,8,9,3,7],[0,0,0,1,0,0,0,1,0,0,1,1]] };
-  const total = (a, n) => a.reduce((x, y) => x + y, 0) % n;
-  const turn = (c, f) => { const [p, o, q, w] = T[f];
-    const cp = [...c.cp, 28 - c.cp.reduce((a, b) => a + b)], co = [...c.co, (3 - total(c.co, 3)) % 3], ep = [...c.ep, 66 - c.ep.reduce((a, b) => a + b)], eo = [...c.eo, total(c.eo, 2)];
-    return { cp: p.map((i) => cp[i]).slice(0, 7), co: p.map((i, k) => (co[i] + (o[k] || 0)) % 3).slice(0, 7), ep: q.map((i) => ep[i]).slice(0, 11), eo: q.map((i, k) => (eo[i] + (w[k] || 0)) % 2).slice(0, 11) }; };
-  const hist = [];
-  M.move = (m, drop) => { for (let k = m[1] === "'" ? 3 : 1; k--;) M.cur = turn(M.cur, m[0]); const t = performance.now(), el = Math.max(1, Math.min(65535, Math.round(t - M.last))); M.last = t; M.serial = (M.serial + 1) & 255; hist.unshift([m, el]); hist.length = Math.min(hist.length, 7); if (!drop) emit(pack([[0,4,2],[4,8,M.serial], ...hist.flatMap(([h, e], i) => [[12+5*i,4,'URFDLB'.indexOf(h[0])],[16+5*i,1,h[1] === "'" ? 1 : 0],[47+16*i,16,e]])])); };
-  M.gyro = (w, x, y, z) => { const q = (v) => (v < 0 ? 0x8000 : 0) | Math.round(Math.abs(v) * 0x7fff); emit(pack([[0,4,1],[4,16,q(w)],[20,16,q(x)],[36,16,q(y)],[52,16,q(z)]])); };
-  M.session = 0; M.delay = 20; M.probes = 0; M.busy = false; M.overlaps = 0;
-  const cmd = { writeValue: async (d) => { if (M.busy) { M.overlaps++; throw new Error('GATT operation already in progress'); } M.busy = true; const me = M.session; await new Promise((r) => setTimeout(r, 8)); if (me !== M.session) throw new Error('GATT Server is disconnected'); M.busy = false; const m = dec(d); if (m[0] === 9) { M.probes++; if (M.mute) return; } setTimeout(() => { if (m[0] === 4 && M.answer) facelets(); if (m[0] === 9) emit(pack([[0,4,9],[8,8,83]])); if (m[0] === 10) M.cur = id; }, M.delay); } };
-  const dev = new EventTarget(); dev.name = 'GANi3_TEST'; dev.id = 'x';
-  const svc = { uuid: '6e400001-b5a3-f393-e0a9-e50e24dc4179', getCharacteristic: async (u) => (u.startsWith('28be4a4a') ? cmd : state) };
-  dev.gatt = { connected: false, connect: async () => { dev.gatt.connected = true; return { getPrimaryServices: async () => [svc] }; }, disconnect: () => { dev.gatt.connected = false; M.busy = false; M.session++; dev.dispatchEvent(new Event('gattserverdisconnected')); } };
-  M.dev = dev;
-  Object.defineProperty(navigator, 'bluetooth', { value: { requestDevice: async () => dev } });
-}
 
 async function main() {
   await app.whenReady();
@@ -55,10 +20,13 @@ async function main() {
   const moves = async (list, gap) => { for (const m of list) for (const q of m[1] === '2' ? [m[0], m[0]] : [m]) { await js(`mock.move("${q}")`); await sleep(gap); } };
   const inv = (l) => l.map((m) => (m[1] === '2' ? m : m[1] ? m[0] : m + "'")).reverse();
   await until('!!window.cubeTest'); await js(`cubeTest.sounds.gain.disconnect()`); await shot('1-start'); // the test runs silently
-  await js('cubeTest.sounds.ready'); assert.equal(await js(`Object.keys(cubeTest.sounds.buffers).length`), 10, 'sounds did not load');
+  await js('cubeTest.sounds.ready'); assert.equal(await js(`Object.keys(cubeTest.sounds.buffers).length`), 11, 'sounds did not load');
   await js(`cubeTest.sounds.settings.off=[]`); // turn on those that are off by default too
   await js(`(${mock})()`);
-  await js(`document.getElementById('connect').click()`);
+  // Without a cube: the connect screen, and the settings are reachable
+  assert.ok(await js(`getComputedStyle(document.getElementById('welcome')).display==='flex'&&!document.getElementById('time').offsetParent`)); assert.equal(await js(`document.getElementById('welcome').dataset.kind`), 'never');
+  assert.equal(await js(`document.querySelectorAll('#models li').length`), 10);
+  await js(`document.getElementById('welcome-connect').click()`);
   await until(`document.getElementById('mac').open`); await shot('2-mac');
   // Device list: the cube is separate, repeats do not duplicate, a late name replaces the nameless entry
   const send = (l) => w.webContents.send('devices', l.map(([id, name]) => ({ id, name })));
@@ -67,7 +35,7 @@ async function main() {
   await sleep(200);
   assert.deepEqual(await js(`['cubes','others'].map((i) => [...document.querySelectorAll('#' + i + ' button span')].map((x) => x.textContent))`), [['GANi3_TEST'], ['Speaker', 'Nameless']]);
   await js(`document.getElementById('mac-input').value='AB:12:34:56:78:9A';document.querySelector('#mac button[value=ok]').click()`);
-  await until(`cubeTest.phase==='unsolved'`); await sleep(100); await shot('3-unsolved');
+  await until(`cubeTest.phase==='unsolved'`); assert.equal(await js(`getComputedStyle(document.getElementById('welcome')).display`), 'none'); await sleep(100); await shot('3-unsolved');
   await until(`/83/.test(document.getElementById('battery').textContent)`);
   await moves(["R'", "F'"], 60);
   await until(`cubeTest.phase==='scramble'`);
@@ -95,14 +63,41 @@ async function main() {
   await js(`document.getElementById('open-settings').click()`); await shot('11-sound');
   await js(`document.getElementById('mute').click()`); assert.deepEqual(await js('[cubeTest.sounds.gain.gain.value, cubeTest.data.sound.muted]'), [0, true]);
   const np = await js('cubeTest.sounds.played.length'); await js(`document.querySelector('#sound-list button').click()`); assert.equal(await js('cubeTest.sounds.played.length'), np);
-  await js(`document.getElementById('mute').click();document.querySelector('#sound-list [name=tick]').click()`); assert.deepEqual(await js('cubeTest.data.sound.off'), ['tick']); await js(`document.getElementById('settings').close()`);
+  await js(`document.getElementById('mute').click();document.querySelector('#sound-list [name=tick]').click()`); assert.deepEqual(await js('cubeTest.data.sound.off'), ['tick']);
+  // Settings: each sound has its own volume, options are saved, the file goes out and comes back
+  await js(`{const r=document.querySelector('#sound-list [data-id=finish] [type=range]');r.value=40;r.oninput();r.onchange()}`); assert.equal(await js('cubeTest.data.sound.volumes.finish'), .4);
+  await js(`document.querySelector('[data-setting=link]').click()`); assert.equal(await js(`getComputedStyle(document.getElementById('link')).visibility`), 'hidden'); await js(`document.querySelector('[data-setting=link]').click()`);
+  await js(`document.querySelector('[data-setting=pause] [value="300"]').click()`); assert.equal(await js(`import('./steps.js').then((m) => m.PAUSE_MS)`), 300); await js(`document.querySelector('[data-setting=pause] [value="500"]').click()`);
+  {
+    const file = path.join(process.env.SMARTCUBE_DATA, 'out.json'), toast = () => js(`document.querySelector('#toast span').textContent`);
+    dialog.showSaveDialog = async () => ({ filePath: file }); dialog.showOpenDialog = async () => ({ filePaths: [file] });
+    await js(`document.getElementById('export').click()`); await sleep(200); assert.match(await toast(), /Saved: 6 solves/); assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).solves.length, 6);
+    await js(`document.getElementById('import').click()`); await sleep(200); assert.match(await toast(), /Nothing new/);
+    const more = JSON.parse(fs.readFileSync(file, 'utf8')); more.solves.push({ ...more.solves[0], date: '2020-01-01T00:00:00.000Z' }); fs.writeFileSync(file, JSON.stringify(more));
+    await js(`document.getElementById('import').click()`); await sleep(200); assert.match(await toast(), /Added: 1 solve/); assert.equal(await js('cubeTest.data.solves.length'), 7);
+    await js(`document.querySelector('#toast button').click()`); assert.equal(await js('cubeTest.data.solves.length'), 6);
+    fs.writeFileSync(file, 'nonsense'); await js(`document.getElementById('import').click()`); await sleep(200); assert.match(await toast(), /no solves/);
+    await js(`document.querySelector('[data-setting=method] [value=layers]').click()`); assert.match(await js(`document.getElementById('assign-text').textContent`), /: 6$/);
+    await js(`document.getElementById('assign-method').click()`); assert.ok(await js(`document.getElementById('assign').hidden&&cubeTest.data.solves.every((s)=>s.method==='layers')`));
+    await js(`document.querySelector('#toast button').click()`); assert.ok(await js(`cubeTest.data.solves.every((s)=>s.method==='cfop')`)); await js(`document.querySelector('[data-setting=method] [value=cfop]').click()`);
+  }
+  await js(`document.getElementById('close-settings').click()`); assert.equal(await js(`document.querySelector('main').hidden`), false);
   assert.equal(await js(`document.getElementById('time').textContent`), await js(`document.querySelector('#history b').textContent`));
   await js(`document.getElementById('open-stats').click()`); assert.ok(await js(`document.querySelectorAll('#statistics circle.dot').length===6`)); await js(`document.getElementById('statistics').close()`);
   // The last layer solved itself and only a U turn was left: that step has no F2L kind
   assert.deepEqual(await js(`import('./report.js').then((m) => m.algorithmStats([{ raw: "R0 U'100 R'200 U300" }]).map((x) => [x.name, x.n]))`), [['F2L: pair', 1]]);
   { const md = fs.readFileSync(path.join(process.env.SMARTCUBE_DATA, 'solves-analysis.md'), 'utf8'); assert.equal((md.match(/^### \d+ \| /gm) || []).length, 6); assert.equal((md.match(/^raw: /gm) || []).length, 6); }
   await js(`document.querySelector('#history button').click()`); await shot('8-details');
+  {
+    let card = null; clipboard.writeImage = (i) => { card = i.getSize(); }; // the real clipboard is left alone
+    await js(`document.querySelector('#details .share button').click()`); await sleep(300); assert.deepEqual(card, { width: 1200, height: 630 }); assert.equal(await js(`document.querySelector('#details .share button').textContent`), 'Copied');
+    const png = path.join(process.env.SMARTCUBE_DATA, 'card.png'); dialog.showSaveDialog = async () => ({ filePath: png });
+    await js(`document.querySelectorAll('#details .share button')[1].click()`); await sleep(300); assert.equal(fs.readFileSync(png).toString('latin1', 1, 4), 'PNG');
+  }
   await js(`document.querySelector('#details button[value=delete]').click()`); await sleep(200);
+  assert.equal(await js('cubeTest.data.solves.length'), 5); const last = await js(`document.querySelector('#toast button').click();cubeTest.data.solves.at(-1).time`); assert.equal(await js('cubeTest.data.solves.length'), 6); // undo
+  assert.ok(await js(`document.querySelector('#history b').textContent===(Math.floor(${last}/10+1e-6)/100).toFixed(2)`), 'the solve did not come back to its place');
+  await js(`document.querySelector('#history button').click()`); await js(`document.querySelector('#details button[value=delete]').click()`); await sleep(200);
   assert.equal(await js('cubeTest.data.solves.length'), 5);
   const saved = JSON.parse(fs.readFileSync(path.join(process.env.SMARTCUBE_DATA, 'gan-cube.json'), 'utf8'));
   assert.equal(saved.solves.length, 5);

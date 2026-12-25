@@ -11,6 +11,13 @@ contextBridge.exposeInMainWorld('host', {
   setMini: (on) => ipcRenderer.send('mini', on),
   onMini: (fn) => ipcRenderer.on('mini', (_e, on) => fn(on)),
   onUpdate: (fn) => ipcRenderer.on('update', (_e, info) => fn(info)),
+  checkUpdate: () => ipcRenderer.invoke('check-update'),
+  version: () => ipcRenderer.invoke('version'),
+  exportSolves: (solves) => ipcRenderer.invoke('export', solves),
+  importSolves: () => ipcRenderer.invoke('import'),
+  copyImage: (bytes) => ipcRenderer.invoke('copy-image', bytes),
+  saveImage: (bytes, name) => ipcRenderer.invoke('save-image', bytes, name),
+  openFolder: () => ipcRenderer.send('open-folder'),
   installUpdate: () => ipcRenderer.invoke('install-update'),
   onDevices: (fn) => ipcRenderer.on('devices', (_e, list) => fn(list)),
 });

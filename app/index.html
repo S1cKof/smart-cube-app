@@ -39,6 +39,11 @@
       </ol>
       <details id="welcome-models"><summary data-t>Compatible cubes</summary><ul id="models"></ul></details>
     </div>
+    <div id="mode">
+      <select id="mode-pick" aria-label="Mode"></select>
+      <select id="mode-option" aria-label="What to train"></select>
+      <div id="mode-info" aria-live="polite"></div>
+    </div>
     <div id="scramble" aria-live="polite"></div>
     <div id="cube"><canvas></canvas></div>
     <div class="console">
@@ -60,6 +65,38 @@
     <div id="history"></div>
   </aside>
 </main>
+<section id="settings" hidden>
+  <div class="page">
+    <div class="page-head"><button id="close-settings" class="icon" aria-label="Back" title="Back" data-t-title><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5M11 6l-6 6 6 6"/></svg></button><h1 data-t>Settings</h1></div>
+
+    <h2 data-t>General</h2>
+    <div class="row"><span data-t>Language</span><div class="segment"><button data-lang="en" lang="en">English</button><button data-lang="ru" lang="ru">Русский</button></div></div>
+    <label class="row"><span data-t>Show connection quality</span><input type="checkbox" class="switch" data-setting="link"></label>
+
+    <h2 data-t>Solving</h2>
+    <div class="row"><span><bdi data-t>Solving method</bdi><small data-t>New solves are split into the stages of this method.</small></span><div class="segment" data-setting="method"><button value="layers" data-t>Layer by layer</button><button value="cfop">CFOP</button><button value="roux">Roux</button></div></div>
+    <p id="roux-note" class="note" data-t hidden>Roux is experimental: the stages were only checked on computed solves.</p>
+    <div class="row" id="assign" hidden><span id="assign-text"></span><button id="assign-method" data-t>Assign to past solves</button></div>
+    <div class="row"><span><bdi data-t>Inspection</bdi><small data-t>Starts when the scramble is done. Signals at 8 and 12 seconds.</small></span><div class="segment" data-setting="inspection"><button value="false" data-t>Off</button><button value="true" data-t>15 seconds</button></div></div>
+    <label class="row"><span data-t>Hide the time during a solve</span><input type="checkbox" class="switch" data-setting="hideTime"></label>
+    <div class="row"><span><bdi data-t>Count as a pause</bdi><small data-t>A gap between turns longer than this is thinking, not turning.</small></span><div class="segment" data-setting="pause"><button value="300">0.3</button><button value="500">0.5</button><button value="700">0.7</button><button value="1000">1.0</button></div></div>
+
+    <h2 data-t>Sound</h2>
+    <label class="row"><span data-t>Volume</span><input type="range" id="volume" min="0" max="100" step="5"><output id="volume-text"></output></label>
+    <label class="row"><span data-t>Mute</span><input type="checkbox" class="switch" id="mute"></label>
+    <details class="spoiler"><summary data-t>Each sound separately</summary><ul id="sound-list"></ul></details>
+
+    <h2 data-t>Cube</h2>
+    <label class="row"><span><bdi data-t>Connect automatically</bdi><small data-t>When the app starts, look for the last cube.</small></span><input type="checkbox" class="switch" data-setting="auto"></label>
+    <div class="row"><span id="known-cube"></span><button id="forget" data-t>Forget the cube</button></div>
+
+    <h2 data-t>Data</h2>
+    <div class="row"><span><bdi data-t>Your solves</bdi><small data-t>All solves are in one file on this computer. Keep a copy.</small></span><div class="buttons"><button id="export" data-t>Export</button><button id="import" data-t>Import</button><button id="open-folder" data-t>Open the folder</button></div></div>
+
+    <h2 data-t>About</h2>
+    <div class="row"><span><bdi>Smart Cube</bdi><small id="version"></small></span><button id="check-update" data-t>Check for updates</button></div>
+  </div>
+</section>
 <dialog id="picker">
   <h2 data-t>Looking for a cube</h2>
   <p data-t>Turn any face to wake the cube up. Close the cube app on your phone: the cube keeps only one connection.</p>
@@ -78,15 +115,6 @@
     <button value="ok" class="primary" data-t>Connect</button>
     <button value="" formnovalidate data-t>Cancel</button>
   </form>
-</dialog>
-<dialog id="settings">
-  <h2 data-t>Settings</h2>
-  <div class="language"><bdi data-t>Language</bdi><button type="button" data-lang="en" lang="en">English</button><button type="button" data-lang="ru" lang="ru">Русский</button></div>
-  <h3 data-t>Sound</h3>
-  <label class="volume"><bdi data-t>Volume</bdi> <input type="range" id="volume" min="0" max="100" step="5"><output id="volume-text"></output></label>
-  <label><input type="checkbox" id="mute"> <bdi data-t>Mute</bdi></label>
-  <ul id="sound-list"></ul>
-  <form method="dialog"><button autofocus data-t>Close</button></form>
 </dialog>
 <dialog id="statistics">
   <form method="dialog" class="dialog-head"><h2 data-t>Statistics</h2><button autofocus data-t>Close</button></form>

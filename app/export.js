@@ -1,5 +1,5 @@
 // Solves file for skill analysis: data\solves-analysis.md. Rebuilt completely after every solve.
-import { report, STAGES, PAUSE_MS } from './steps.js';
+import { report, methodOf, METHODS, STAGES, PAUSE_MS } from './steps.js';
 import { stageAverages, algorithmStats } from './report.js';
 import { averageOf } from './cube.js';
 import { mean, tps } from './ui.js';
@@ -16,9 +16,15 @@ export function analysisFile(solves) {
     '- notes: reordered - the order of two moves was fixed, recovered - lost moves were restored, resync - some moves are unknown, reconnect - the link dropped (time may be longer).', '',
     '## Summary',
   ];
-  const block = (name, list) => {
+  const block = (name, all) => {
+    const list = all.filter((s) => !s.dnf);
+    if (!list.length) return;
     const t = list.map((s) => s.time);
-    out.push('', `### ${name}: ${list.length}`, `mean ${s2(mean(t))} | best ${s2(Math.min(...t))} | worst ${s2(Math.max(...t))} | ao5 ${s2(averageOf(t, 5))} | ao12 ${s2(averageOf(t, 12))}`, '',
+    out.push('', `### ${name}: ${list.length}`, `mean ${s2(mean(t))} | best ${s2(Math.min(...t))} | worst ${s2(Math.max(...t))} | ao5 ${s2(averageOf(t, 5))} | ao12 ${s2(averageOf(t, 12))}`);
+    for (const m of Object.keys(METHODS)) { const own = list.filter((s) => s.raw && methodOf(s) === m); if (own.length) stages(m, own); }
+  };
+  const stages = (method, list) => {
+    out.push('', `Method: ${METHODS[method]}, ${list.length}`, '',
       'stage | n | time | think | exec | turns | pauses | best', '---|---|---|---|---|---|---|---');
     for (const g of stageAverages(list)) out.push([STAGES[g.id], `${g.n}/${g.of}`, s2(g.ms), s2(g.think), s2(g.exec), g.turns.toFixed(1), g.pauses.toFixed(1), s2(g.best)].join(' | '));
     out.push('', 'algorithm | n | time | think | exec | turns | best', '---|---|---|---|---|---|---');
@@ -29,7 +35,7 @@ export function analysisFile(solves) {
   out.push('', '## Solves');
   solves.forEach((s, i) => {
     const r = report(s);
-    out.push('', `### ${i + 1} | ${s.date} | ${s2(s.time)}`,
+    out.push('', `### ${i + 1} | ${s.date} | ${s2(s.time)}${s.dnf ? ' DNF' : s.penalty ? ' (with +2)' : ''} | ${METHODS[methodOf(s)]}`,
       `turns ${s.turns} | tps ${tps(s)}${r ? ` | think ${s2(r.think)} (${Math.round((r.think / s.time) * 100)}%) | exec ${s2(r.exec)} | pauses ${r.pauses} | median turn ${Math.round(r.turnMs ?? 0)} ms | cross ${r.cross}` : ''}${s.notes?.length ? ` | notes ${s.notes.join(', ')}` : ''}`,
       `scramble: ${s.scramble || '-'}`);
     if (r) {

@@ -1,9 +1,10 @@
-const { app, BrowserWindow, ipcMain, protocol, net, Menu, screen, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, net, Menu, screen, shell, dialog, clipboard, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
 const updater = require('./update.js');
+const exchange = require('./data.js');
 const pkg = require('./package.json');
 
 const SCAN_MS = 50000; // Chromium stops scanning after 60 s, restart earlier
@@ -175,11 +176,12 @@ app.on('will-quit', stopFastLink);
 // ---------- update ----------
 let update = null;
 async function checkUpdate() {
-  if (!pkg.repo || update) return;
+  if (!pkg.repo || update) return 'known';
   try {
     update = await updater.check({ fetch: (u, o) => net.fetch(u, o), repo: pkg.repo, version: pkg.version, engine: parseInt(process.versions.electron, 10) });
     if (update) win?.webContents.send('update', { version: update.version, manual: update.needsEngine });
-  } catch (e) { appendLog(JSON.stringify([-1, 'update', e.message]) + '\n'); }
+    return update ? 'found' : 'latest';
+  } catch (e) { appendLog(JSON.stringify([-1, 'update', e.message]) + '\n'); return 'error'; }
 }
 ipcMain.handle('install-update', () => {
   if (!update) return null;
@@ -192,6 +194,34 @@ ipcMain.handle('install-update', () => {
   app.quit();
   return null;
 });
+
+ipcMain.handle('check-update', checkUpdate);
+
+// ---------- data ----------
+const FILTERS = [{ name: 'JSON', extensions: ['json'] }];
+ipcMain.handle('export', async (_e, solves) => {
+  const { filePath } = await dialog.showSaveDialog(win, { defaultPath: `smart-cube-${new Date().toISOString().slice(0, 10)}.json`, filters: FILTERS });
+  if (!filePath) return null;
+  try { fs.writeFileSync(filePath, exchange.write(solves, pkg.version)); return {}; } catch (e) { return { error: e.message }; }
+});
+ipcMain.handle('import', async () => {
+  const { filePaths } = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: FILTERS });
+  if (!filePaths?.[0]) return null;
+  try {
+    const got = exchange.read(fs.readFileSync(filePaths[0], 'utf8'));
+    if (fs.existsSync(dataFile())) fs.copyFileSync(dataFile(), dataFile() + '.before-import');
+    return got;
+  } catch (e) { return { error: e.message }; }
+});
+ipcMain.handle('copy-image', (_e, bytes) => { clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(bytes))); return true; });
+ipcMain.handle('save-image', async (_e, bytes, name) => {
+  const { filePath } = await dialog.showSaveDialog(win, { defaultPath: path.basename(String(name)), filters: [{ name: 'PNG', extensions: ['png'] }] });
+  if (!filePath) return false;
+  fs.writeFileSync(filePath, Buffer.from(bytes));
+  return true;
+});
+ipcMain.on('open-folder', () => shell.openPath(app.getPath('userData')));
+ipcMain.handle('version', () => pkg.version);
 
 ipcMain.handle('load', loadData);
 ipcMain.handle('save', (_e, data) => saveData(data));

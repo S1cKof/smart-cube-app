@@ -1,8 +1,9 @@
 // Single solve screen and overall statistics
 import { t, locale } from './i18n.js';
-import { report, STAGES, FACE_COLOR, PAUSE_MS } from './steps.js';
+import { report, methodOf, METHODS, STAGES, FACE_COLOR, PAUSE_MS } from './steps.js';
 import { averageOf } from './cube.js';
 import { insights } from './insights.js';
+import { growthPage } from './growth.js';
 import { el, fmt, movesText, mean, hover, hideTip, solvesText, svg, medal } from './ui.js';
 
 const pct = (a, b) => (b ? Math.round((a / b) * 100) + '%' : '-');
@@ -68,6 +69,8 @@ export function miniBar(solve, longest) {
 
 /** Result of the solve that has just ended in one phrase */
 export function verdict(solve, others) {
+  others = others.filter((s) => !s.dnf);
+  if (solve.dnf) return { place: Infinity, earned: [], record: false, node: el('div', { className: 'verdict' }, el('div', {}, el('b', { textContent: 'DNF' }), el('span', { textContent: t('This solve does not count in records and averages') }))) };
   const place = placeOf(solve, others), avg = mean(others.map((s) => s.time));
   const prev = others.length ? Math.min(...others.map((s) => s.time)) : null;
   const vsAvg = avg === null ? '' : Math.abs(solve.time - avg) < 10 ? t('Exactly your average time') : t(solve.time < avg ? '{x} faster than your average' : '{x} slower than your average', { x: fmt(Math.abs(solve.time - avg)) });
@@ -81,11 +84,13 @@ export function verdict(solve, others) {
 }
 
 /** Achievements: [title, note, earned or not, sticker colour] */
-function badgeList(solves) {
+function badgeList(all) {
+  const solves = all.filter((s) => !s.dnf);
+  if (!solves.length) return [];
   const best = Math.min(...solves.map((s) => s.time)) / 1000, n = solves.length;
   const turns = Math.min(...solves.map((s) => s.turns)), reps = solves.map((s) => [s, report(s)]).filter(([, r]) => r);
-  const calm = Math.min(1, ...reps.map(([s, r]) => r.think / s.time)), cross = Math.min(Infinity, ...reps.map(([, r]) => r.stages.find((g) => g.id === 'cross')?.ms ?? Infinity)) / 1000;
-  const pairs = Math.max(0, ...reps.map(([, r]) => r.steps.filter((x) => x.kind === 'pair').length));
+  const calm = Math.min(1, ...reps.map(([, r]) => r.think / r.times.at(-1))), crossed = reps.filter(([s]) => methodOf(s) !== 'roux'), paired = reps.filter(([s]) => methodOf(s) === 'cfop'), cross = Math.min(Infinity, ...crossed.map(([, r]) => r.stages.find((g) => g.id === 'cross')?.ms ?? Infinity)) / 1000;
+  const pairs = Math.max(0, ...paired.map(([, r]) => r.steps.filter((x) => x.kind === 'pair').length));
   const left = (goal) => t('{x} to go', { x: fmt((best - goal) * 1000 + 10) });
   const time = [40, 35, 30, 25, 20, 15, 10], next = time.findIndex((x) => best >= x);
   const count = [10, 50, 100, 500, 1000], nextN = count.findIndex((c) => n < c);
@@ -99,7 +104,12 @@ function badgeList(solves) {
   if (turns < 100) one(t('Under 80 moves'), turns < 80, t('Best {x}', { x: turns }), '#13a24a');
   if (reps.length) {
     one(t('Pauses under 40%'), calm < 0.4, t('Best {x}', { x: `${Math.round(calm * 100)}%` }), '#ff7a1a');
+  }
+  // Goals of a method are only shown to those who use it
+  if (crossed.length) {
     one(t('Cross in 3 s'), cross < 3, t('Best {x}', { x: fmt(cross * 1000) }), '#f4f5f2');
+  }
+  if (paired.length) {
     one(t('F2L with 4 pairs'), pairs >= 4, t('Best {n} of 4', { n: pairs }), '#d9262e');
   }
   return out;
@@ -128,7 +138,10 @@ export function solveReport(solve, others, extra = null) {
   let r = null;
   try { r = report(solve); } catch (e) { console.warn(e); }
   if (!r) return [el('p', { className: 'note', textContent: t('Move times were not saved for this solve, so there is no breakdown.') }), extra].filter(Boolean);
-  const usual = Object.fromEntries(stageAverages(others).map((s) => [s.id, s]));
+  // Stages are only compared with solves of the same method
+  const same = others.filter((s) => methodOf(s) === methodOf(solve) && !s.dnf);
+  others = others.filter((s) => !s.dnf);
+  const usual = Object.fromEntries(stageAverages(same).map((s) => [s.id, s]));
   const avg = mean(others.map((s) => s.time));
   const body = el('tbody');
   for (const g of r.stages) {
@@ -151,14 +164,14 @@ export function solveReport(solve, others, extra = null) {
   const longest = [...r.steps].sort((a, b) => b.think - a.think)[0];
   const lost = (solve.notes || []).includes('resync');
   let notes = null;
-  try { notes = insights(solve, others); } catch (e) { console.warn(e); }
+  try { notes = insights(solve, same); } catch (e) { console.warn(e); }
   return [
     notes?.text.length ? el('p', { className: 'summary', textContent: notes.text.join(' ') }) : null,
     notes?.items.length ? el('div', { className: 'insights' }, ...notes.items.map((i) => el('div', { className: `insight ${i.good ? 'good' : 'bad'}`, title: i.good ? t('How much time this saved') : t('How much time this cost') },
       el('b', { textContent: i.title }), el('small', { textContent: i.text }), el('strong', { textContent: signed(i.ms) })))) : null,
-    facts([[t('Thinking'), `${fmt(r.think)} (${pct(r.think, solve.time)})`], [t('Turning'), fmt(r.exec)], [t('Turns'), solve.turns], [t('TPS (with pauses)'), tpsPair([solve])],
+    facts([[t('Thinking'), `${fmt(r.think)} (${pct(r.think, r.times.at(-1))})`], [t('Turning'), fmt(r.exec)], [t('Turns'), solve.turns], [t('TPS (with pauses)'), tpsPair([solve])],
       [t('Turn in a burst'), r.turnMs === null ? '-' : t('{x} ms', { x: Math.round(r.turnMs) })], [t('Vs average'), avg === null ? '-' : signed(solve.time - avg)]]),
-    timeline(r, solve.time),
+    timeline(r, r.times.at(-1)),
     el('p', { className: 'note', textContent: t('Pale: pauses longer than {x} s, bright: turns.', { x: PAUSE_MS / 1000 }) + (longest?.think ? t(' You thought the longest here: {step}, {x}.', { step: longest.name.toLowerCase(), x: fmt(longest.think) }) : '') }),
     lost ? el('p', { className: 'note worse', textContent: t('Some moves were lost over the link, the breakdown may be inaccurate.') }) : null,
     el('details', { className: 'spoiler', open: spoilerOpen, ontoggle: (e) => { spoilerOpen = e.target.open; } }, el('summary', { textContent: t('All moves by stage') }),
@@ -167,18 +180,19 @@ export function solveReport(solve, others, extra = null) {
   ].filter(Boolean);
 }
 
+const EARLY = ['cross', 'corners', 'mid', 'f2l', 'fb', 'sb', 'cmll', 'lse']; // no algorithms to list
 /** All uses of last layer algorithms and ways to solve F2L */
 export function algorithmStats(solves) {
   const map = new Map();
   for (const s of solves) for (const x of report(s)?.steps ?? []) {
-    const key = x.stage === 'f2l' ? x.kind && `F2L: ${t(x.kind)}` : x.stage === 'cross' ? null : x.alg ?? t('{stage}, other', { stage: STAGES[x.stage] });
+    const key = x.kind ? `F2L: ${t(x.kind)}` : x.auf || EARLY.includes(x.stage) ? null : x.alg ?? t('{stage}, other', { stage: STAGES[x.stage] });
     if (!key) continue;
     if (!map.has(key)) map.set(key, []);
     map.get(key).push(x);
   }
-  return [...map].map(([name, l]) => ({ name, stage: l[0].stage, n: l.length, ms: mean(l.map((x) => x.ms)), think: mean(l.map((x) => x.think)),
+  return [...map].map(([name, l]) => ({ name, early: !!l[0].kind, stage: l[0].stage, n: l.length, ms: mean(l.map((x) => x.ms)), think: mean(l.map((x) => x.think)),
     exec: mean(l.map((x) => x.exec)), turns: mean(l.map((x) => x.turns)), best: Math.min(...l.map((x) => x.ms)) }))
-    .sort((a, b) => (a.stage === 'f2l') === (b.stage === 'f2l') ? b.n * b.ms - a.n * a.ms : a.stage === 'f2l' ? -1 : 1);
+    .sort((a, b) => a.early === b.early ? b.n * b.ms - a.n * a.ms : a.early ? -1 : 1);
 }
 
 
@@ -214,7 +228,10 @@ function timesChart(solves, offset, open) {
 }
 
 let period = 0; // 0 - all solves
-export function statsPage(solves, open, rerender) {
+let trend = false; // the chart: single solves or averages by date
+let method = null; // whose stages are shown, null - of the last solve
+export function statsPage(every, open, rerender) {
+  const solves = every.filter((s) => !s.dnf);
   if (!solves.length) return [el('p', { className: 'note', textContent: t('No solves yet.') })];
   const used = period ? solves.slice(-period) : solves;
   const times = used.map((s) => s.time), reps = used.map(report).filter(Boolean);
@@ -224,18 +241,23 @@ export function statsPage(solves, open, rerender) {
   const pick = el('div', { className: 'periods', role: 'group', ariaLabel: t('Period') }, ...[[0, t('All')], [12, t('Last 12')], [50, t('Last 50')], [100, t('Last 100')]]
     .filter(([n]) => n < solves.length).map(([n, name]) => { const b = el('button', { textContent: name, ariaPressed: String(period === n) }); b.onclick = () => { period = n; rerender(); }; return b; }));
 
-  const stages = stageAverages(used), top = Math.max(...stages.map((s) => s.ms));
-  const recent = Object.fromEntries(stageAverages(used.slice(-5)).map((s) => [s.id, s]));
+  // Stages of different methods never share an average
+  const known = Object.keys(METHODS).filter((m) => used.some((s) => s.raw && methodOf(s) === m));
+  const chosen = known.includes(method) ? method : known.includes(methodOf(used.at(-1))) ? methodOf(used.at(-1)) : known[0];
+  const mine = used.filter((s) => methodOf(s) === chosen), mineWhole = mean(mine.map(report).filter(Boolean).map((r) => r.think + r.exec));
+  const methodPick = known.length > 1 ? el('div', { className: 'segment fit', role: 'group', ariaLabel: t('Solving method') }, ...known.map((m) => el('button', { textContent: METHODS[m], ariaPressed: String(m === chosen), onclick: () => { method = m; rerender(); } }))) : null;
+  const stages = stageAverages(mine), top = Math.max(...stages.map((s) => s.ms));
+  const recent = Object.fromEntries(stageAverages(mine.slice(-5)).map((s) => [s.id, s]));
   const stageRows = stages.map((s) => {
     const bar = el('div', { className: `hbar ${s.id}` }, el('i', { className: 'pause' }), el('i', { className: 'go' }));
     bar.children[0].style.width = `${(s.think / top) * 100}%`; bar.children[1].style.width = `${(s.exec / top) * 100}%`;
-    hover(bar, () => [fmt(s.ms), STAGES[s.id], t('thinking {a}, turning {b}', { a: fmt(s.think), b: fmt(s.exec) }), t('{x} of the solve', { x: pct(s.ms, whole) })]);
-    return el('tr', {}, el('td', {}, el('i', { className: `key ${s.id}` }), STAGES[s.id]), el('td', { className: 'wide' }, bar), cell(s.n), cell(fmt(s.ms)), cell(pct(s.ms, whole)), cell(fmt(s.think)), cell(fmt(s.exec)),
-      cell(s.turns.toFixed(1)), cell(fmt(s.best)), used.length > 5 ? cell(fmt(recent[s.id]?.ms ?? 0)) : null);
+    hover(bar, () => [fmt(s.ms), STAGES[s.id], t('thinking {a}, turning {b}', { a: fmt(s.think), b: fmt(s.exec) }), t('{x} of the solve', { x: pct(s.ms, mineWhole) })]);
+    return el('tr', {}, el('td', {}, el('i', { className: `key ${s.id}` }), STAGES[s.id]), el('td', { className: 'wide' }, bar), cell(s.n), cell(fmt(s.ms)), cell(pct(s.ms, mineWhole)), cell(fmt(s.think)), cell(fmt(s.exec)),
+      cell(s.turns.toFixed(1)), cell(fmt(s.best)), mine.length > 5 ? cell(fmt(recent[s.id]?.ms ?? 0)) : null);
   });
-  const stageHead = head(t('Stage'), '', t('Count'), t('Average'), t('Share'), t('Thinking'), t('Turning'), t('Turns'), t('Best'), ...(used.length > 5 ? [t('Last 5')] : []));
+  const stageHead = head(t('Stage'), '', t('Count'), t('Average'), t('Share'), t('Thinking'), t('Turning'), t('Turns'), t('Best'), ...(mine.length > 5 ? [t('Last 5')] : []));
 
-  const algs = algorithmStats(used).map((a) => el('tr', {}, el('td', {}, el('i', { className: `key ${a.stage}` }), a.name), cell(a.n), cell(fmt(a.ms)), cell(fmt(a.think)), cell(fmt(a.exec)), cell(a.turns.toFixed(1)),
+  const algs = algorithmStats(mine).map((a) => el('tr', {}, el('td', {}, el('i', { className: `key ${a.stage}` }), a.name), cell(a.n), cell(fmt(a.ms)), cell(fmt(a.think)), cell(fmt(a.exec)), cell(a.turns.toFixed(1)),
     cell(a.turns ? t('{x} ms', { x: Math.round(a.exec / a.turns) }) : '-'), cell(fmt(a.best))));
 
   return [
@@ -246,12 +268,14 @@ export function statsPage(solves, open, rerender) {
       ['ao5', fmt(averageOf(times, 5))], ['ao12', fmt(averageOf(times, 12))], 
       [t('Turns'), mean(used.map((s) => s.turns)).toFixed(0)], [t('TPS (with pauses)'), tpsPair(used)], [t('Pauses'), reps.length ? pct(think, whole) : '-']]),
     el('h3', { textContent: t('Achievements') }), badges(solves),
-    el('h3', { textContent: t('Solve times') }), timesChart(used, solves.length - used.length, open),
-    el('h3', { textContent: t('Stages') }),
+    el('h3', { textContent: trend ? t('Progress') : t('Solve times') }),
+    el('div', { className: 'segment fit', role: 'group', ariaLabel: t('Chart') }, ...[[false, t('Each solve')], [true, t('Progress')]].map(([on, name]) => el('button', { textContent: name, ariaPressed: String(on === trend), onclick: () => { trend = on; rerender(); } }))),
+    ...(trend ? growthPage(used, mine, rerender) : [timesChart(used, solves.length - used.length, open)]),
+    el('h3', { textContent: t('Stages') }), methodPick,
     el('p', { className: 'note', textContent: t('Pale: pauses longer than {x} s, bright: turns.', { x: PAUSE_MS / 1000 }) + t(' A stage missing from a solve counts as 0 in the average.') }),
     el('table', { className: 'report' }, el('thead', {}, stageHead), el('tbody', {}, ...stageRows)),
-    el('h3', { textContent: t('Algorithms and F2L pieces') }),
-    el('table', { className: 'report' }, el('thead', {}, head(t('What'), t('Count'), t('Average'), t('Thinking'), t('Turning'), t('Turns'), t('Per turn'), t('Best'))), el('tbody', {}, ...algs)),
+    algs.length ? el('h3', { textContent: t('Algorithms and F2L pieces') }) : null,
+    algs.length ? el('table', { className: 'report' }, el('thead', {}, head(t('What'), t('Count'), t('Average'), t('Thinking'), t('Turning'), t('Turns'), t('Per turn'), t('Best'))), el('tbody', {}, ...algs)) : null,
     reps.length < used.length ? el('p', { className: 'note', textContent: t('{solves} without move times, not counted in the stages.', { solves: solvesText(used.length - reps.length) }) }) : null,
   ].filter(Boolean);
 }

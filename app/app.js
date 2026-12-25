@@ -3,10 +3,14 @@ import { FACES, SOLVED, apply, parse, pushMerged, findMoves, OrderGuesser, rando
 import { CubeView } from './view3d.js';
 import { LinkMonitor, serialize } from './link.js';
 import { log, watch } from './log.js';
-import { pack, progress } from './steps.js';
-import { Sounds, SOUNDS } from './sound.js';
+import { pack, unpack, level, levelTimes, report, setPause, PAUSE_MS, methodOf, guessMethod, METHODS, STAGES, LEVELS } from './steps.js';
+import { Sounds } from './sound.js';
+import { settingsPage, DEFAULTS } from './settings.js';
 import { solveReport, statsPage, verdict, placeOf, miniBar, tpsPair } from './report.js';
 import { analysisFile } from './export.js';
+import { MODES, Series, isSeries, isCase, seriesInfo, stageInfo, caseInfo, calmInfo, signedTime, trainingPage } from './modes.js';
+import { setup, pickCase } from './cases.js';
+import { shareButtons } from './share.js';
 import { byPeriod } from './periods.js';
 import { t, lang, setLang, locale, put, localize } from './i18n.js';
 import { el, fmt, movesText, solvesText, mean, hideTip, medal, confetti } from './ui.js';
@@ -14,7 +18,9 @@ import { el, fmt, movesText, solvesText, mean, hideTip, medal, confetti } from '
 const $ = (id) => document.getElementById(id);
 const MAC_RE = /^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i;
 
-const data = { solves: [], cube: null, macs: {}, ...(await window.host.load()) };
+const data = { solves: [], drills: [], series: [], cube: null, macs: {}, ...(await window.host.load()) };
+const fresh = !data.settings; // the first start of a version with settings
+const settings = data.settings = { ...DEFAULTS, ...data.settings };
 const save = () => window.host.save(data).catch((e) => hint('Could not save the solves: {error}', { error: e.message }));
 
 const sounds = new Sounds(data.sound);
@@ -39,18 +45,19 @@ let run = null;           // { from, states, moves, startedAt, scramble }
 
 const hint = (text, values) => put($('hint'), text, values);
 
-function setPhase(next) { phase = next; document.body.dataset.phase = next; view.idle = next === 'off' && !conn; renderWelcome(); render(); }
+function setPhase(next) { phase = next; if (next === 'ready' || next === 'run') $('settings').hidden || openSettings(false); document.body.dataset.phase = next; view.idle = next === 'off' && !conn; renderWelcome(); render(); }
 
 function render() {
   const box = $('scramble');
+  renderMode();
   if (phase !== 'scramble') {
     box.replaceChildren();
     if (phase === 'ready' && tracker) box.append(...tracker.moves.map((m) => el('span', { className: 'done', textContent: m })));
     hint({
       off: 'Connect a cube and it will appear on the screen.',
       unsolved: 'Solve the cube to get a scramble. Space starts the timer from the current state. If the cube in your hands is already solved, press “Cube is solved”.',
-      ready: 'The timer starts with the first turn.',
-      run: 'Esc cancels the solve.',
+      ready: run?.inspect ? 'Inspection. The timer starts with the first turn.' : 'The timer starts with the first turn.',
+      run: isSeries(settings.mode) ? 'Esc gives up this solve, it becomes a DNF.' : 'Esc cancels the solve.',
     }[phase]);
     return;
   }
@@ -122,15 +129,33 @@ const others = (s) => data.solves.filter((x) => x !== s);
 
 function showDetails(s) {
   const place = s.dnf ? 9 : placeOf(s, data.solves), d = $('details');
-  $('details-body').replaceChildren(
+  $('details-body').replaceChildren(...[
     el('div', { className: 'big' }, place <= 3 ? medal(place, 44) : null, el('h2', { textContent: timeText(s) })),
-    el('p', { textContent: t('Solve {n}, {date}', { n: data.solves.indexOf(s) + 1, date: new Date(s.date).toLocaleString(locale()) }) }),
+    el('p', { textContent: t('Solve {n}, {date}', { n: data.solves.indexOf(s) + 1, date: new Date(s.date).toLocaleString(locale()) }) + `, ${METHODS[methodOf(s)]}${s.mode ? `, ${t(MODES[s.mode])}` : ''}` }),
+    penaltyPick(s),
     ...solveReport(s, others(s), el('div', {}, el('h3', { textContent: t('Scramble') }), el('p', { className: 'moves', textContent: s.scramble || t('no scramble') }))),
-  );
+    share(s),
+  ].filter(Boolean));
   d.returnValue = '';
   d.onclose = () => { hideTip(); if (d.returnValue === 'delete') remove(s); };
   if (!d.open) d.showModal();
   d.scrollTop = 0;
+}
+
+const share = (s) => shareButtons(s, s.dnf ? 9 : placeOf(s, data.solves), () => toast('Could not make the picture'));
+
+/** The time without a penalty is what the cube measured, the penalty is added on top */
+function penaltyPick(s) {
+  if (s.dnf && !s.raw) return null; // given up, there is no time to go back to
+  const now = s.dnf ? 'dnf' : s.penalty ? '2' : '';
+  return el('div', { className: 'segment fit', role: 'group', ariaLabel: t('Penalty') }, ...[['', t('No penalty')], ['2', '+2'], ['dnf', 'DNF']].map(([id, name]) => el('button', {
+    textContent: name, ariaPressed: String(id === now), onclick: () => {
+      s.time -= s.penalty || 0;
+      delete s.penalty; delete s.dnf;
+      if (id === '2') { s.penalty = 2000; s.time += 2000; } else if (id === 'dnf') s.dnf = true;
+      refresh(); showDetails(s);
+    },
+  })));
 }
 
 function refresh() {
@@ -144,7 +169,7 @@ function remove(s) {
   data.solves = others(s);
   if (shown === s) showResult(null);
   refresh();
-  toast('Solve deleted', 'Undo', () => {
+  toast('Solve deleted', {}, 'Undo', () => {
     data.solves = [...data.solves.slice(0, at), s, ...data.solves.slice(at)];
     refresh();
   });
@@ -152,11 +177,11 @@ function remove(s) {
 
 let toastTimer = 0;
 /** A line at the bottom with one action. It lives inside the open dialog, otherwise the dialog would cover it */
-function toast(text, action, run) {
+function toast(text, values, action, run) {
   const box = $('toast'), [label, button] = box.children;
   clearTimeout(toastTimer);
   (document.querySelector('dialog[open]') || document.body).append(box);
-  label.textContent = t(text);
+  label.textContent = t(text, values);
   button.hidden = !action;
   button.textContent = action ? t(action) : '';
   button.onclick = () => { box.hidden = true; run(); };
@@ -165,7 +190,7 @@ function toast(text, action, run) {
 }
 document.querySelectorAll('dialog').forEach((d) => d.addEventListener('close', () => { if (d.contains($('toast'))) document.body.append($('toast')); }));
 
-function renderStatistics() { $('statistics-body').replaceChildren(...statsPage(data.solves, showDetails, renderStatistics)); }
+function renderStatistics() { $('statistics-body').replaceChildren(...statsPage(data.solves, showDetails, renderStatistics), ...trainingPage(data.drills, data.series)); }
 
 let shown = null;
 /** Breakdown of the solve that has just ended. Goes away with the first scramble move */
@@ -174,7 +199,7 @@ function showResult(solve, quiet = false) {
   document.body.classList.toggle('result', !!solve);
   const v = solve && verdict(solve, others(solve));
   document.body.classList.toggle('record', !!v?.record);
-  $('breakdown').replaceChildren(...(solve ? [v.node, ...solveReport(solve, others(solve))] : []));
+  $('breakdown').replaceChildren(...(solve ? [v.node, share(solve), ...solveReport(solve, others(solve))] : []));
   if (v?.record && !quiet) confetti();
   $('breakdown').scrollTop = 0;
   return v;
@@ -193,15 +218,16 @@ function newRound() {
   guesser.clear();
   if (!conn || !synced) { tracker = null; return setPhase('off'); }
   if (state !== SOLVED) { tracker = null; return setPhase('unsolved'); }
-  tracker = new ScrambleTracker(randomScramble());
+  tracker = new ScrambleTracker(nextScramble());
   setPhase('scramble');
 }
 
 function arm() {
   guesser.clear();
-  run = { from: state, scramble: tracker ? tracker.moves.join(' ') : '' };
+  run = { from: state, scramble: tracker ? tracker.moves.join(' ') : '', readyAt: now(), inspect: hasInspection(), ghost: settings.mode === 'race' ? ghost() : null };
   $('time').textContent = '0.00';
   showResult(null);
+  if (series.done) series = new Series(settings.mode);
   setPhase('ready');
   sounds.play('ready');
 }
@@ -218,15 +244,21 @@ function moveTimes(moves) {
 }
 
 function finish() {
+  if (isCase(settings.mode)) return endCase();
   const times = [0, ...moveTimes(run.moves)];
   const solution = run.moves.reduce((l, m) => pushMerged(l, m.move), []);
   const solve = {
     date: new Date().toISOString(), time: times.at(-1), turns: solution.length, scramble: run.scramble, solution: solution.join(' '),
-    raw: pack(run.moves.map((m, i) => [m.move, times[i + 1]])), notes: [...new Set(run.notes)],
+    raw: pack(run.moves.map((m, i) => [m.move, times[i + 1]])), notes: [...new Set(run.notes)], method: settings.method,
   };
+  if (settings.mode === 'stage') return endStage(solve);
+  if (settings.mode !== 'timer') solve.mode = settings.mode;
+  if (run.penalty) { solve.penalty = run.penalty; solve.time += run.penalty; }
+  if (run.dnf) solve.dnf = true;
   data.solves.push(solve);
+  if (isSeries(settings.mode)) addToSeries(official(solve));
   save();
-  $('time').textContent = fmt(solve.time);
+  $('time').textContent = timeText(solve);
   saveAnalysis();
   const v = showResult(solve);
   const rest = data.solves.length - 1;
@@ -237,9 +269,157 @@ function finish() {
 }
 
 function tick() {
-  if (phase === 'run') $('time').textContent = fmt(now() - run.startedAt);
+  if (phase === 'run') renderRun();
+  else if (phase === 'ready' && run.inspect) renderInspection();
   requestAnimationFrame(tick);
 }
+
+// ---------- modes ----------
+
+const LAST_LAYER = { layers: 3, cfop: 2, roux: 2 }; // how many stages come before it
+let series = new Series(settings.mode);
+let training = null;      // the case being trained
+let lastDrill = null;     // result of the last training attempt
+
+const hasInspection = () => settings.mode === 'comp' || (settings.inspection && !isCase(settings.mode));
+const target = () => Math.max(0, LEVELS[settings.method].indexOf(settings.stage)); // the stage being trained
+const peers = () => data.solves.filter((s) => s.raw && !s.dnf && methodOf(s) === settings.method && !s.notes?.includes('resync'));
+
+function nextScramble() {
+  if (!isCase(settings.mode)) { training = null; return randomScramble(); }
+  training = pickCase(settings.mode, data.drills, training);
+  // The first layer goes where the person usually has it
+  const seen = {};
+  for (const s of data.solves.slice(-20)) { const r = s.raw && report(s); if (r) seen[r.cross] = (seen[r.cross] || 0) + 1; }
+  return setup(settings.mode, training, Object.keys(seen).sort((a, b) => seen[b] - seen[a])[0] ?? 'D');
+}
+
+/** Times of the stages to race against: of the best solve or the average ones */
+function ghost() {
+  const list = peers();
+  if (!list.length) return null;
+  const from = settings.race === 'best' ? [list.reduce((a, b) => (b.time < a.time ? b : a))] : list.slice(-50);
+  const all = from.map((s) => levelTimes(unpack(s.raw), settings.method));
+  return [0, 1, 2, 3].map((i) => mean(all.map((x) => x[i])));
+}
+/** How far behind the ghost: known at the end of each stage, grows by itself once the ghost is ahead */
+function behind(at) {
+  const done = run.at.length, last = done ? run.at[done - 1] - run.ghost[done - 1] : 0;
+  return Math.max(last, at - run.ghost[done]);
+}
+
+function stageDone(n) {
+  if (settings.mode === 'stage' && n > target() && !run.stopped) { run.stopped = true; sounds.play('finish'); } else sounds.play('stage');
+}
+
+function renderRun() {
+  const at = now() - run.startedAt;
+  if (settings.mode === 'stage') {
+    const i = target(), from = i ? run.at[i - 1] : 0, to = run.at[i];
+    $('time').textContent = from === undefined ? '0.00' : fmt((to ?? at) - from);
+    return;
+  }
+  $('time').textContent = settings.hideTime ? '•••' : fmt(at);
+  if (run.ghost) { const d = behind(at), b = $('mode-info').querySelector('.delta'); if (b) { b.textContent = signedTime(d); b.classList.toggle('worse', d > 0); b.classList.toggle('better', d <= 0); } }
+}
+
+function renderInspection() {
+  const s = (now() - run.readyAt) / 1000;
+  $('time').textContent = s <= 15 ? Math.ceil(15 - s) : settings.mode !== 'comp' ? '0' : s <= 17 ? '+2' : 'DNF';
+  for (const at of [8, 12]) if (s >= at && !(run.beeps >= at)) { run.beeps = at; sounds.play('inspect'); if (at === 12) sounds.play('inspect', { delay: 0.25 }); }
+}
+
+const bestSeries = (mode) => data.series.filter((s) => s.mode === mode && s.average !== null).reduce((m, s) => Math.min(m, s.average), Infinity);
+let recordBefore = null;  // the best series before the one that has just ended
+function addToSeries(ms) {
+  if (series.done) series = new Series(settings.mode);
+  series.add(ms);
+  if (!series.done) return;
+  const best = bestSeries(settings.mode);
+  recordBefore = best === Infinity ? null : best;
+  const save1 = (x) => (Number.isFinite(x) ? x : null); // JSON has no Infinity: null is a DNF
+  data.series.push({ date: new Date().toISOString(), mode: settings.mode, average: save1(series.average), times: series.times.map(save1) });
+}
+/** Esc in the middle of a series */
+function giveUp() {
+  const turns = run.moves.reduce((l, m) => pushMerged(l, m.move), []);
+  data.solves.push({ date: new Date().toISOString(), time: Math.max(1, now() - run.startedAt), turns: turns.length, scramble: run.scramble, solution: '', notes: [...new Set(run.notes)], method: settings.method, mode: settings.mode, dnf: true });
+  addToSeries(Infinity);
+  save(); saveAnalysis(); renderStats();
+}
+
+function endStage(solve) {
+  const at = levelTimes(unpack(solve.raw), settings.method), i = target(), time = at[i] - (i ? at[i - 1] : 0);
+  // The scramble may leave a stage already done: there is nothing to time then
+  if (time > 0 && !run.notes.includes('resync')) {
+    lastDrill = { date: solve.date, kind: 'stage', method: settings.method, stage: LEVELS[settings.method][i], time };
+    data.drills.push(lastDrill);
+    save();
+  }
+  $('time').textContent = fmt(Math.max(0, time));
+  if (!run.stopped) sounds.play('finish');
+  newRound();
+}
+
+function endCase() {
+  const time = run.lastAt, look = run.startedAt - run.readyAt;
+  if (!run.notes.includes('resync')) {
+    lastDrill = { date: new Date().toISOString(), kind: settings.mode, case: training, time: look + time, look };
+    data.drills.push(lastDrill);
+    save();
+  }
+  $('time').textContent = fmt(look + time);
+  sounds.play('finish');
+  newRound(); // if the case is done but the cube is not solved, it asks to solve it first
+}
+
+function renderMode() {
+  const { mode } = settings;
+  document.body.dataset.mode = mode;
+  $('mode-pick').disabled = $('mode-option').disabled = phase === 'run';
+  let info = [];
+  if (isSeries(mode)) {
+    const best = bestSeries(mode), solves = data.solves.filter((s) => !s.dnf).map((s) => s.time);
+    info = seriesInfo(series, solves.length ? Math.min(...solves) : null, series.done ? recordBefore : best === Infinity ? null : best);
+  } else if (mode === 'stage') info = stageInfo(data.drills, LEVELS[settings.method][target()], settings.method, lastDrill?.kind === 'stage' ? lastDrill : null);
+  else if (isCase(mode)) info = phase === 'ready' || phase === 'run' ? [] : caseInfo(mode, lastDrill?.kind === mode ? lastDrill : null);
+  else if (mode === 'race') {
+    const g = run?.ghost && (phase === 'run' || phase === 'ready') ? run.ghost : ghost();
+    info = g ? [phase === 'run' ? el('b', { className: 'delta' }) : null, el('span', { textContent: `${t(settings.race === 'best' ? 'Best solve' : 'Average')} ${fmt(g[3])}` })].filter(Boolean) : [el('span', { textContent: t('There is no solve to race against yet') })];
+  } else if (mode === 'calm') {
+    const usual = peers().slice(-20).map((s) => report(s).steps.filter((x) => EARLY_STAGES.includes(x.stage)).reduce((n, x) => n + x.pauses, 0));
+    info = calmInfo(run?.pauses, usual.length ? mean(usual) : null);
+  }
+  $('mode-info').replaceChildren(...info);
+}
+const EARLY_STAGES = ['cross', 'corners', 'mid', 'f2l', 'fb', 'sb'];
+
+function fillModes() {
+  const option = (value, text, chosen) => el('option', { value, textContent: text, selected: chosen });
+  $('mode-pick').replaceChildren(...Object.entries(MODES).map(([id, name]) => option(id, t(name), id === settings.mode)));
+  const extra = settings.mode === 'stage' ? LEVELS[settings.method].map((id, i) => option(id, STAGES[id], i === target()))
+    : settings.mode === 'race' ? [['best', 'Best solve'], ['average', 'Average']].map(([id, name]) => option(id, t(name), id === settings.race)) : [];
+  $('mode-option').hidden = !extra.length;
+  $('mode-option').replaceChildren(...extra);
+  $('mode-pick').ariaLabel = t('Mode');
+  $('mode-option').ariaLabel = t('What to train');
+}
+/** A new mode or stage: the current attempt is dropped */
+function changeMode() {
+  series = new Series(settings.mode);
+  lastDrill = null;
+  fillModes();
+  const same = !training && !isCase(settings.mode); // the scramble suits the new mode as well
+  if (conn && phase !== 'off') {
+    showResult(null);
+    $('time').textContent = '0.00';
+    if (same && phase === 'ready') arm(); else if (same && phase === 'scramble') render(); else newRound();
+  } else renderMode();
+  save();
+}
+function setMode(mode) { settings.mode = mode; changeMode(); }
+$('mode-pick').onchange = () => { $('mode-pick').blur(); setMode($('mode-pick').value); };
+$('mode-option').onchange = () => { $('mode-option').blur(); settings[settings.mode === 'stage' ? 'stage' : 'race'] = $('mode-option').value; changeMode(); };
 
 // ---------- cube events ----------
 
@@ -263,15 +443,22 @@ function onMove(e) {
   if (!synced) return;
 
   if (phase === 'ready') {
-    Object.assign(run, { states: [run.from], moves: [], notes: [], level: progress(run.from), firstNo: moveNo, startedAt: e.localTimestamp ?? now() });
+    Object.assign(run, { states: [run.from], moves: [], notes: [], level: level(run.from, settings.method), firstNo: moveNo, startedAt: e.localTimestamp ?? now(), at: [], pauses: 0, lastAt: 0 });
+    if (run.inspect && settings.mode === 'comp') { const s = (run.startedAt - run.readyAt) / 1000; if (s > 17) run.dnf = true; else if (s > 15) run.penalty = 2000; }
+    run.at = Array(run.level).fill(0);
     setPhase('run');
   }
   if (phase === 'run') {
     run.moves.push({ face: e.face, direction: e.direction, move, localTimestamp: e.localTimestamp, cubeTimestamp: e.cubeTimestamp });
     run.states.push(state);
     if (state !== SOLVED) reorder((s) => s === SOLVED);
-    if (state === SOLVED) finish();
-    else if (progress(state) > run.level) { run.level = progress(state); sounds.play('stage'); }
+    const at = (e.localTimestamp ?? now()) - run.startedAt;
+    if (at - run.lastAt > PAUSE_MS && run.level < LAST_LAYER[settings.method]) run.pauses++;
+    run.lastAt = at;
+    const reached = level(state, isCase(settings.mode) ? 'cfop' : settings.method);
+    if (reached > run.level) { run.level = reached; while (run.at.length < reached) run.at.push(at); if (state !== SOLVED) stageDone(reached); }
+    if (state === SOLVED || (settings.mode === 'oll' && reached >= 3)) finish();
+    else renderMode();
   } else if (phase === 'scramble') {
     showResult(null);
     const before = { done: tracker.done, bad: tracker.undo.length > 0 || tracker.off };
@@ -668,8 +855,10 @@ function changeLanguage(next) {
   $('status').title = $('status-text').textContent;
   renderMini();
   renderUpdate();
-  renderSoundList();
-  renderSound();
+  page.translate();
+  fillModes();
+  renderKnownCube();
+  renderAssign();
   renderStats();
   if (shown) showResult(shown, true);
   if (phase === 'scramble') render();
@@ -683,6 +872,7 @@ document.querySelectorAll('[data-lang]').forEach((b) => { b.onclick = () => { da
 $('mini').onclick = () => window.host.setMini(!document.body.classList.contains('popout'));
 window.host.onMini((on) => {
   document.body.classList.toggle('popout', on);
+  if (on && !$('settings').hidden) openSettings(false);
   renderMini();
   hideTip();
 });
@@ -707,40 +897,106 @@ $('update').onclick = async () => {
   if (error) hint('The update was not installed, the previous version still works. Check that the app is in a normal folder, not in Program Files.');
 };
 
-// ---------- sound ----------
+// ---------- settings ----------
 
-function renderSound() {
-  const { volume, muted, off } = sounds.settings;
-  $('volume').value = volume * 100;
-  $('volume-text').textContent = `${Math.round(volume * 100)}%`;
-  $('mute').checked = muted;
-  document.querySelectorAll('#sound-list input').forEach((i) => { i.checked = !off.includes(i.name); });
-}
-function changeSound(next) {
-  Object.assign(sounds.settings, next);
-  data.sound = sounds.settings;
-  sounds.apply();
-  renderSound();
+const page = settingsPage({ settings, sounds, saveSounds: () => { data.sound = sounds.settings; save(); }, changed });
+function changed(name) {
+  applySettings();
+  if (name === 'method') { fillModes(); if (settings.mode === 'stage') changeMode(); }
+  if (name === 'pause') { saveAnalysis(); renderStats(); if (shown) showResult(shown, true); }
   save();
 }
-const renderSoundList = () => $('sound-list').replaceChildren(...Object.entries(SOUNDS).map(([id, text]) => {
-  const box = el('input', { type: 'checkbox', name: id });
-  box.onchange = () => changeSound({ off: Object.keys(SOUNDS).filter((k) => !$('sound-list').querySelector(`[name=${k}]`).checked) });
-  const listen = el('button', { type: 'button', textContent: t('Play') });
-  listen.onclick = () => sounds.play(id, { force: true });
-  return el('li', {}, el('label', {}, box, text), listen);
-}));
-renderSoundList();
-$('volume').oninput = () => { sounds.settings.volume = $('volume').value / 100; sounds.settings.muted = false; sounds.apply(); renderSound(); };
-$('volume').onchange = () => { changeSound({}); sounds.play('finish', { force: true }); };
-$('mute').onchange = () => changeSound({ muted: $('mute').checked });
-$('open-settings').onclick = () => { renderSound(); $('settings').showModal(); };
-renderSound();
+function applySettings() {
+  setPause(settings.pause);
+  document.body.classList.toggle('no-link', !settings.link);
+  $('roux-note').hidden = settings.method !== 'roux';
+  renderAssign();
+}
+assignMissing();
+fillModes();
+page.show();
+applySettings();
+
+function openSettings(on) {
+  if (on && phase === 'run') return;
+  $('settings').hidden = !on;
+  document.querySelector('main').hidden = on;
+  if (!on) return $('open-settings').focus({ preventScroll: true });
+  page.show();
+  renderKnownCube();
+  $('close-settings').focus({ preventScroll: true });
+}
+$('open-settings').onclick = () => openSettings(true);
+$('close-settings').onclick = () => openSettings(false);
+
+function renderKnownCube() {
+  $('known-cube').textContent = data.cube ? t('Last cube: {name}', { name: data.cube.name || t('Device') }) : t('No cube has been connected yet');
+  $('forget').disabled = !data.cube;
+}
+$('forget').onclick = () => {
+  if (conn) $('connect').onclick(); // disconnect
+  wanted = null;
+  clearTimeout(retryTimer);
+  window.host.choose('');
+  data.cube = null;
+  data.macs = {};
+  failed = null;
+  save();
+  idle();
+  renderKnownCube();
+};
+
+$('export').onclick = async () => {
+  const r = await window.host.exportSolves(data.solves);
+  if (r) toast(r.error ? 'Could not save the file: {error}' : 'Saved: {solves}', { error: r.error, solves: solvesText(data.solves.length) });
+};
+$('import').onclick = async () => {
+  const r = await window.host.importSolves();
+  if (!r) return;
+  if (r.error) return toast('This file has no solves that can be read');
+  const known = new Set(data.solves.map((s) => s.date)), before = data.solves;
+  const added = r.solves.filter((s) => !known.has(s.date) && known.add(s.date));
+  if (!added.length) return toast('Nothing new in the file');
+  data.solves = [...data.solves, ...added].sort((a, b) => a.date.localeCompare(b.date));
+  assignMissing();
+  refresh();
+  toast('Added: {solves}', { solves: solvesText(added.length) }, 'Undo', () => { data.solves = before; refresh(); });
+};
+$('open-folder').onclick = () => window.host.openFolder();
+$('check-update').onclick = async () => {
+  $('check-update').disabled = true;
+  const r = await window.host.checkUpdate();
+  $('check-update').disabled = false;
+  toast({ latest: 'This is the latest version', error: 'Could not check for updates' }[r] ?? 'A new version is out: press Update at the top');
+};
+window.host.version().then((v) => { $('version').textContent = v; });
+
+/** Old solves have no method. They all get the same one, judged by how the first two layers were solved */
+function assignMissing() {
+  const old = data.solves.filter((s) => !s.method);
+  if (!old.length) return;
+  const m = guessMethod(old);
+  old.forEach((s) => { s.method = m; });
+  if (fresh) settings.method = m;
+}
+function renderAssign() {
+  const n = data.solves.filter((s) => s.method !== settings.method).length;
+  $('assign').hidden = !n;
+  $('assign-text').textContent = n ? t('Past solves with another method: {n}', { n }) : '';
+}
+$('assign-method').onclick = () => {
+  const before = data.solves.map((s) => [s, s.method]);
+  data.solves.forEach((s) => { s.method = settings.method; });
+  const update = () => { renderAssign(); refresh(); };
+  update();
+  toast('Method assigned: {name}', { name: METHODS[settings.method] }, 'Undo', () => { before.forEach(([s, m]) => { s.method = m; }); update(); });
+};
 
 addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
-  if (e.code === 'Space' && phase === 'unsolved') { e.preventDefault(); arm(); }
-  else if (e.code === 'Escape' && (phase === 'run' || phase === 'ready')) { $('time').textContent = '0.00'; newRound(); }
+  if (!$('settings').hidden) { if (e.code === 'Escape') openSettings(false); return; }
+  if (e.code === 'Space' && phase === 'unsolved' && ['timer', 'race', 'calm'].includes(settings.mode)) { e.preventDefault(); arm(); }
+  else if (e.code === 'Escape' && (phase === 'run' || phase === 'ready')) { if (phase === 'run' && isSeries(settings.mode)) giveUp(); $('time').textContent = '0.00'; newRound(); }
 });
 // Space must not press a button that still has focus
 document.querySelectorAll('header button').forEach((b) => b.addEventListener('click', () => b.blur()));
@@ -753,5 +1009,5 @@ checkBluetooth();
 changeLanguage(data.lang || (data.solves.length || /^(ru|be)/.test(navigator.language) ? 'ru' : 'en'));
 tick();
 if (data.solves.length) saveAnalysis();
-window.cubeTest = { sounds, attach, showResult, SOLVED, get state() { return state; }, get phase() { return phase; }, get tracker() { return tracker; }, data };
-if (data.cube) scan('auto'); else idle();
+window.cubeTest = { sounds, attach, showResult, SOLVED, get state() { return state; }, get phase() { return phase; }, get tracker() { return tracker; }, get run() { return run; }, get series() { return series; }, setMode, data };
+if (data.cube && settings.auto) scan('auto'); else idle();
